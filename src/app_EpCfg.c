@@ -29,6 +29,9 @@
 #if USE_SENSOR_RC2417
 #include "sensor_rc2417.h"
 #endif
+#if USE_BED_LOGIC
+#include "bed_logic.h"
+#endif
 
 /**********************************************************************
  * LOCAL CONSTANTS
@@ -540,9 +543,16 @@ const zclAttrInfo_t dhum_attrTbl[] =
 #endif
 #endif
 
+#if USE_BED_LOGIC
+#define ZCL_ATTRID_BED_HEARTBEAT		0x5110	// UINT16, minutes (1..1440)
+#define ZCL_ATTRID_BED_SETTLE			0x5111	// UINT8, seconds (0..30)
+#define ZCL_ATTRID_BED_SAMPLE			0x5112	// UINT8, seconds (1..60)
+#define ZCL_ATTRID_BED_CONFIRM			0x5113	// UINT8, extra checks (0..5)
+#endif
+
 zcl_occupancyAttr_t zcl_occupAttr = {
 	.occupancy		= 0, // bitmap
-#if (BOARD == BOARD_ZG204ZS)
+#if (BOARD == BOARD_ZG204ZS) || (BOARD == BOARD_ZG204ZM_BED)
 	.sensor_type	= 2, // 2 = PIR and Radar (Dual)
 #else
 	.sensor_type	= 0, // = PIR
@@ -564,6 +574,12 @@ zcl_occupancyAttr_t zcl_occupAttr = {
 #endif
 #if USE_BLINK_LED
 	.led_motion		= DEF_MOTION_LED,
+#endif
+#if USE_BED_LOGIC
+	.bed_heartbeat	= DEF_BED_HEARTBEAT_MIN,
+	.bed_settle		= DEF_BED_SETTLE_SEC,
+	.bed_sample		= DEF_BED_SAMPLE_SEC,
+	.bed_confirm	= DEF_BED_CONFIRM,
 #endif
 };
 /* Attribute record list */
@@ -587,6 +603,12 @@ const zclAttrInfo_t occupancy_attrTbl[] = {
 #endif
 #if USE_BLINK_LED
 	{ ZCL_ATTRID_MOTION_LED,           ZCL_DATA_TYPE_BOOLEAN, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.led_motion},
+#endif
+#if USE_BED_LOGIC
+	{ ZCL_ATTRID_BED_HEARTBEAT,        ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.bed_heartbeat},
+	{ ZCL_ATTRID_BED_SETTLE,           ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.bed_settle},
+	{ ZCL_ATTRID_BED_SAMPLE,           ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.bed_sample},
+	{ ZCL_ATTRID_BED_CONFIRM,          ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.bed_confirm},
 #endif
 	{ ZCL_ATTRID_GLOBAL_CLUSTER_REVISION, ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ,  (u8*)&zcl_attr_global_clusterRevision},
 };
@@ -769,7 +791,7 @@ void zcl_illuminanceConfig_save(int init) {
 		icfg.measureInterval = READ_SENSOR_TIMER_SEC;
 #endif
 	}
-#if (BOARD == BOARD_ZG204ZS)
+#if (BOARD == BOARD_ZG204ZS) || (BOARD == BOARD_ZG204ZM_BED)
 	if(icfg.z == 29400) {
 		icfg.z = ADC_LX_ZERO_DEF;
 	}
@@ -820,8 +842,17 @@ void zcl_occupanceConfig_save(int init) {
 #if USE_BLINK_LED
 	occupancy_save.led_motion = DEF_MOTION_LED;
 #endif
+#if USE_BED_LOGIC
+	occupancy_save.bed_heartbeat = DEF_BED_HEARTBEAT_MIN;
+	occupancy_save.bed_settle = DEF_BED_SETTLE_SEC;
+	occupancy_save.bed_sample = DEF_BED_SAMPLE_SEC;
+	occupancy_save.bed_confirm = DEF_BED_CONFIRM;
+#endif
 	if(nv_flashSingleItemSizeGet(NV_MODULE_APP, NV_ITEM_APP_PIR_CFG, &old_len) == NV_SUCC) {
 		if(old_len == sizeof(occupancy_save)
+#if USE_BED_LOGIC
+			|| old_len == __builtin_offsetof(zcl_occupancy_save_t, bed_heartbeat)
+#endif
 #if USE_BLINK_LED
 			|| old_len == __builtin_offsetof(zcl_occupancy_save_t, led_motion)
 #endif
@@ -854,6 +885,12 @@ void zcl_occupanceConfig_save(int init) {
 #if USE_BLINK_LED
 		occupancy_save.led_motion = DEF_MOTION_LED;
 #endif
+#if USE_BED_LOGIC
+		occupancy_save.bed_heartbeat = DEF_BED_HEARTBEAT_MIN;
+		occupancy_save.bed_settle = DEF_BED_SETTLE_SEC;
+		occupancy_save.bed_sample = DEF_BED_SAMPLE_SEC;
+		occupancy_save.bed_confirm = DEF_BED_CONFIRM;
+#endif
 	}
 	if(init) {
 		zcl_occupAttr.delay = occupancy_save.delay;
@@ -881,12 +918,30 @@ void zcl_occupanceConfig_save(int init) {
 #if USE_BLINK_LED
 		zcl_occupAttr.led_motion = occupancy_save.led_motion ? 1 : 0;
 #endif
+#if USE_BED_LOGIC
+		zcl_occupAttr.bed_heartbeat = occupancy_save.bed_heartbeat;
+		zcl_occupAttr.bed_settle = occupancy_save.bed_settle;
+		zcl_occupAttr.bed_sample = occupancy_save.bed_sample;
+		zcl_occupAttr.bed_confirm = occupancy_save.bed_confirm;
+#endif
 	} else {
 #if USE_SENSOR_RC2417
 		if(zcl_occupAttr.radar_en) zcl_occupAttr.radar_en = 1;
 #endif
 #if USE_BLINK_LED
 		if(zcl_occupAttr.led_motion) zcl_occupAttr.led_motion = 1;
+#endif
+#if USE_BED_LOGIC
+		if(zcl_occupAttr.bed_heartbeat == 0 || zcl_occupAttr.bed_heartbeat > 1440) zcl_occupAttr.bed_heartbeat = DEF_BED_HEARTBEAT_MIN;
+		if(zcl_occupAttr.bed_settle > 30) zcl_occupAttr.bed_settle = 30;
+		if(zcl_occupAttr.bed_sample == 0 || zcl_occupAttr.bed_sample > 60) zcl_occupAttr.bed_sample = DEF_BED_SAMPLE_SEC;
+		if(zcl_occupAttr.bed_confirm > 5) zcl_occupAttr.bed_confirm = 5;
+		int bed_changed = (occupancy_save.bed_heartbeat != zcl_occupAttr.bed_heartbeat
+			|| occupancy_save.bed_settle != zcl_occupAttr.bed_settle
+			|| occupancy_save.bed_sample != zcl_occupAttr.bed_sample
+			|| occupancy_save.bed_confirm != zcl_occupAttr.bed_confirm);
+		if(bed_changed)
+			bed_cfg_changed();
 #endif
 		int cfg_changed = (occupancy_save.delay != zcl_occupAttr.delay
 #if USE_SENSOR_XBR818 || USE_SENSOR_RC2417
@@ -904,6 +959,9 @@ void zcl_occupanceConfig_save(int init) {
 #endif
 		);
 		if(cfg_changed
+#if USE_BED_LOGIC
+			|| bed_changed
+#endif
 #if USE_BLINK_LED
 			|| occupancy_save.led_motion != zcl_occupAttr.led_motion
 #endif
@@ -942,6 +1000,12 @@ void zcl_occupanceConfig_save(int init) {
 #endif
 #if USE_BLINK_LED
 			occupancy_save.led_motion = zcl_occupAttr.led_motion;
+#endif
+#if USE_BED_LOGIC
+			occupancy_save.bed_heartbeat = zcl_occupAttr.bed_heartbeat;
+			occupancy_save.bed_settle = zcl_occupAttr.bed_settle;
+			occupancy_save.bed_sample = zcl_occupAttr.bed_sample;
+			occupancy_save.bed_confirm = zcl_occupAttr.bed_confirm;
 #endif
 			ret = nv_flashWriteNew(1, NV_MODULE_APP, NV_ITEM_APP_PIR_CFG,
 					sizeof(occupancy_save), (u8*)&occupancy_save);

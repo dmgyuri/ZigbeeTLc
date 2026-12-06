@@ -10,7 +10,7 @@
 
 #include "version_cfg.h"
 
-#if (BOARD == BOARD_ZG204ZS)
+#if (BOARD == BOARD_ZG204ZS) || (BOARD == BOARD_ZG204ZM_BED)
 
 #define DEV_SERVICES (SERVICE_ZIGBEE | SERVICE_OTA | SERVICE_PIR | SERVICE_ILLUMI | SERVICE_LED)
 
@@ -28,11 +28,28 @@
    GPIO_PD7 - LED to +Vbat (Active LOW)
 */
 
+#if (BOARD == BOARD_ZG204ZM_BED)
+/* Bed occupancy build: see bed_logic.c */
+#define USE_BED_LOGIC		1
+
+#define BLE_MODEL_STR		"ZG-204ZM-bed"
+#define BLE_MAN_STR			"ZigbeeTLc"
+
+#define ZCL_BASIC_MFG_NAME     {9,'Z','i','g','b','e','e','T','L','c'} // ZigbeeTLc
+#define ZCL_BASIC_MODEL_ID	   {12,'Z','G','-','2','0','4','Z','M','-','b','e','d'} // ZG-204ZM-bed
+
+#define DEF_BED_HEARTBEAT_MIN	30	// minutes: radar check in IN_BED without PIR activity
+#define DEF_BED_SETTLE_SEC		2	// seconds after the radar configuration before OUT counts
+#define DEF_BED_SAMPLE_SEC		3	// seconds watching OUT
+#define DEF_BED_CONFIRM			1	// extra checks before IN_BED -> OFF_BED
+#define DEF_MOTION_LED			0	// no LED blink on motion in the bedroom
+#else
 #define BLE_MODEL_STR		"ZG-204ZS"
 #define BLE_MAN_STR			"Sonoff"
 
 #define ZCL_BASIC_MFG_NAME     {6,'S','o','n','o','f','f'} // Sonoff
 #define ZCL_BASIC_MODEL_ID	   {10,'Z','G','-','2','0','4','Z','S','-','z'} // ZG-204ZS-z
+#endif
 
 // Battery & RF Power
 #define USE_BATTERY 	BATTERY_2AAA
@@ -65,16 +82,27 @@
 #define	USE_I2C_DRV			I2C_DRV_NONE
 
 // PIR
+#if USE_BED_LOGIC
+#define DEF_OCCUPANCY_DELAY		60	// sec: PIR quiet time before a radar check
+#else
 #define DEF_OCCUPANCY_DELAY		35	// sec
+#endif
 #define DEF_OCCUPANCY_THRES		5	// radar sensitivity (1..10)
 
 // RC2417 Default Zone Thresholds
 #define DEF_RC2417_ZONE1_M_THRES	14	// Zone 1 (0-2m) Motion threshold (0..99)
 #define DEF_RC2417_ZONE1_S_THRES	2	// Zone 1 (0-2m) Still threshold (0..99) - sensitive to breathing/sitting
+#if USE_BED_LOGIC	// only the bed (zone 1, 0-2 m) should count: zones 2 and 3 as insensitive as possible
+#define DEF_RC2417_ZONE2_M_THRES	99	// Zone 2 (2-5m) Motion threshold (0..99)
+#define DEF_RC2417_ZONE2_S_THRES	99	// Zone 2 (2-5m) Still threshold (0..99)
+#define DEF_RC2417_ZONE3_M_THRES	99	// Zone 3 (5-10m) Motion threshold (0..99)
+#define DEF_RC2417_ZONE3_S_THRES	99	// Zone 3 (5-10m) Still threshold (0..99)
+#else
 #define DEF_RC2417_ZONE2_M_THRES	10	// Zone 2 (2-5m) Motion threshold (0..99)
 #define DEF_RC2417_ZONE2_S_THRES	4	// Zone 2 (2-5m) Still threshold (0..99)
 #define DEF_RC2417_ZONE3_M_THRES	10	// Zone 3 (5-10m) Motion threshold (0..99)
 #define DEF_RC2417_ZONE3_S_THRES	4	// Zone 3 (5-10m) Still threshold (0..99)
+#endif
 #define DEF_RC2417_TRITH			1	// Consecutive trigger scans (1..10) - 1 for instant response
 #define DEF_RC2417_ENABLE			1	// Radar on; 0 = PIR only, the radar is never powered
 

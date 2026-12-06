@@ -201,6 +201,12 @@ typedef struct {
 #if USE_BLINK_LED
 	u8 led_motion;		// 0 = no LED blink on motion
 #endif
+#if USE_BED_LOGIC
+	u16 bed_heartbeat;	// minutes: radar check in IN_BED without PIR activity
+	u8 bed_settle;		// seconds after radar configuration before OUT counts
+	u8 bed_sample;		// seconds watching OUT
+	u8 bed_confirm;		// extra checks without presence before IN_BED -> OFF_BED
+#endif
 } zcl_occupancyAttr_t;
 
 typedef struct {
@@ -219,7 +225,13 @@ typedef struct {
 	u8 radar_en;		// added later: keep order for NV fallback to older lengths
 #endif
 #if USE_BLINK_LED
-	u8 led_motion;		// added later: must stay the last field (NV fallback to older lengths)
+	u8 led_motion;		// added later: keep order (NV fallback to older lengths)
+#endif
+#if USE_BED_LOGIC
+	u16 bed_heartbeat;	// bed build only: last fields
+	u8 bed_settle;
+	u8 bed_sample;
+	u8 bed_confirm;
 #endif
 } zcl_occupancy_save_t;
 

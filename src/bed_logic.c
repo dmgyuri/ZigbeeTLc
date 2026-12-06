@@ -1,0 +1,235 @@
+/**
+ * @file bed_logic.c
+ * @brief Bed occupancy logic for ZG-204ZM (PIR + RC24xx mmWave radar), battery friendly.
+ *
+ * Idea: the radar is powered only for short checks, the PIR decides when a check is worth doing.
+ *
+ *  1. Rest: radar unpowered, MCU in low power, PIR wakes it (GPIO wakeup on both levels).
+ *  2. Every PIR edge (re)starts the "quiet" timer (Occupied-to-Unoccupied delay, 0x0406/0x0010, default 60 s).
+ *     A PIR edge during a radar check aborts the check (radar off) and restarts the quiet timer.
+ *  3. Quiet timer expired with no PIR activity: radar check.
+ *     Radar on + configuration (sensor_rc2417.c, ~3.5 s, also the warm-up of the radar),
+ *     then 'settle' seconds (OUT ignored), then at most 'sample' seconds watching the radar OUT pin
+ *     (presence ends the check at once). Radar off.
+ *  4. Presence seen: IN_BED. Nothing seen: OFF_BED (from IN_BED only after 'confirm' extra checks also
+ *     saw nothing). The occupancy attribute changes (and is reported) only when the state changes.
+ *  5. In IN_BED a heartbeat timer ('heartbeat' minutes) starts a check without any PIR activity, so a
+ *     motionless sleeper keeps IN_BED and an empty bed is noticed even if the PIR missed the leaving.
+ *
+ * Which distance counts as "the bed" is set with the radar zone thresholds (0x5101..0x5106):
+ * the defaults of the bed build make zones 2 (2-5 m) and 3 (5-10 m) as insensitive as possible.
+ */
+
+#include "tl_common.h"
+#if USE_BED_LOGIC
+#include "app_main.h"
+#ifdef ZCL_ON_OFF
+#include "app_onoff.h"
+#endif
+#include "sensor_rc2417.h"
+#include "app_ui.h"
+#include "bed_logic.h"
+
+enum {
+	MEAS_IDLE = 0,
+	MEAS_CFG,		// radar powered, sensor_rc2417.c is configuring it
+	MEAS_SETTLE,	// configured, waiting 'settle' s
+	MEAS_SAMPLE,	// watching OUT for at most 'sample' s
+	MEAS_WAIT,		// radar off for a moment before a confirming check
+};
+
+static ev_timer_event_t *s_quiet_timer;	// PIR quiet time (retriggered by every PIR edge)
+static ev_timer_event_t *s_hb_timer;	// heartbeat, only in IN_BED
+static ev_timer_event_t *s_meas_timer;	// settle / sample phase
+static u8 s_meas;			// MEAS_*
+static u8 s_absent;			// consecutive checks without presence while IN_BED
+static u8 s_last_pir = 0xff;	// 0xff: first call
+
+static void meas_start(void);
+static s32 meas_timer_cb(void *arg);
+
+static u32 quiet_ms(void) {
+	return (u32)(zcl_occupAttr.delay ? zcl_occupAttr.delay : DEF_OCCUPANCY_DELAY) * 1000;
+}
+
+static u32 heartbeat_ms(void) {
+	return (u32)(zcl_occupAttr.bed_heartbeat ? zcl_occupAttr.bed_heartbeat : DEF_BED_HEARTBEAT_MIN) * 60 * 1000;
+}
+
+static void timer_cancel(ev_timer_event_t **t) {
+	if(*t)
+		TL_ZB_TIMER_CANCEL(t);
+}
+
+/*******************************************************************
+ * State change and report
+ */
+static void bed_set_state(u8 in_bed) {
+	u8 occ = in_bed ? BED_OCC_IN_BED : 0;
+	if(zcl_occupAttr.occupancy == occ)
+		return;	// no change: no radio traffic
+	zcl_occupAttr.occupancy = occ;
+	g_sensorAppCtx.reportFlg = FLG_CHECK_REPORT; // check report table -> report goes out
+#if USE_REMOTE_ONOFF
+	zcl_onOffAttr_t *pOnOff = zcl_onoffAttrGet();
+	if(in_bed) {
+		if(pOnOff->onOff)
+			remoteCmdOnOff(SENSOR_DEVICE_ENDPOINT, ZCL_CMD_ONOFF_ON);
+	} else {
+		if(pOnOff->onOff && pOnOff->remoteOnOff)
+			remoteCmdOnOff(SENSOR_DEVICE_ENDPOINT, ZCL_CMD_ONOFF_OFF);
+	}
+#endif
+}
+
+/*******************************************************************
+ * Heartbeat (IN_BED only)
+ */
+static s32 hb_timer_cb(void *arg) {
+	s_hb_timer = NULL;
+	/* A pending quiet timer or a running check ends in a check, which re-arms the heartbeat. */
+	if(!s_quiet_timer && s_meas == MEAS_IDLE)
+		meas_start();
+	return -1;
+}
+
+static void hb_arm(void) {
+	timer_cancel(&s_hb_timer);
+	s_hb_timer = TL_ZB_TIMER_SCHEDULE(hb_timer_cb, NULL, heartbeat_ms());
+}
+
+/*******************************************************************
+ * Radar check
+ */
+static void meas_stop(void) {
+	timer_cancel(&s_meas_timer);
+	s_meas = MEAS_IDLE;
+	rc2417_go_sleep();	// AT+SLEEP, radar unpowered, OUT wakeup off
+}
+
+/* result: 1 = presence, 0 = none, 2 = no answer (radar disabled): keep the state */
+static void meas_finish(u8 result) {
+	meas_stop();
+	if(result == 1) {
+		s_absent = 0;
+		bed_set_state(1);
+	} else if(result == 0) {
+		if((zcl_occupAttr.occupancy & BED_OCC_IN_BED) && s_absent < zcl_occupAttr.bed_confirm) {
+			s_absent++;
+			/* confirm the empty bed with another check: radar off for 1 s first (a clean power-up) */
+			s_meas = MEAS_WAIT;
+			s_meas_timer = TL_ZB_TIMER_SCHEDULE(meas_timer_cb, NULL, 1000);
+			return;
+		}
+		s_absent = 0;
+		bed_set_state(0);
+	}
+	if(zcl_occupAttr.occupancy & BED_OCC_IN_BED)
+		hb_arm();
+	else
+		timer_cancel(&s_hb_timer);
+}
+
+static s32 meas_timer_cb(void *arg) {
+	if(s_meas == MEAS_WAIT) {
+		s_meas_timer = NULL;
+		meas_start();
+		return -1;
+	}
+	if(s_meas == MEAS_SETTLE) {
+		s_meas = MEAS_SAMPLE;
+		return (zcl_occupAttr.bed_sample ? zcl_occupAttr.bed_sample : DEF_BED_SAMPLE_SEC) * 1000; // new period
+	}
+	// end of the sample window (presence would have ended it already)
+	s_meas_timer = NULL;
+	meas_finish(rc2417_read_out() ? 1 : 0);
+	return -1;
+}
+
+static void meas_start(void) {
+	if(!zcl_occupAttr.radar_en) {	// radar switched off (0x5108): no check possible
+		meas_finish(2);
+		return;
+	}
+	timer_cancel(&s_meas_timer);
+	s_meas = MEAS_CFG;
+	rc2417_wake_and_start();	// power on + non-blocking configuration (rc2417_task)
+}
+
+/* Main loop part of a check */
+static void meas_task(void) {
+	switch(s_meas) {
+	case MEAS_CFG:
+		if(rc2417_busy())
+			break;
+		if(!rc2417_is_powered()) {	// radar disabled meanwhile
+			meas_finish(2);
+			break;
+		}
+		s_meas = MEAS_SETTLE;
+		s_meas_timer = TL_ZB_TIMER_SCHEDULE(meas_timer_cb, NULL,
+				(zcl_occupAttr.bed_settle ? zcl_occupAttr.bed_settle : 1) * 1000);
+		break;
+	case MEAS_SAMPLE:
+		if(rc2417_read_out())
+			meas_finish(1);	// presence: no need to wait for the rest of the window
+		break;
+	default:
+		break;
+	}
+}
+
+/*******************************************************************
+ * PIR quiet timer
+ */
+static s32 quiet_timer_cb(void *arg) {
+	if(gpio_read(GPIO_PIR) ? PIR_ON : !PIR_ON)
+		return 0;	// PIR still active: wait another period
+	s_quiet_timer = NULL;
+	meas_start();
+	return -1;
+}
+
+static void pir_activity(u8 rising) {
+	if(s_meas != MEAS_IDLE)
+		meas_stop();	// movement: no radar while someone moves
+	s_absent = 0;
+	timer_cancel(&s_quiet_timer);
+	s_quiet_timer = TL_ZB_TIMER_SCHEDULE(quiet_timer_cb, NULL, quiet_ms());
+#if USE_BLINK_LED
+	if(rising && zcl_occupAttr.led_motion)
+		light_blink_start(1, 50, 50);
+#endif
+}
+
+/*******************************************************************
+ * @brief	Task PIR / bed logic, called from the main loop
+ */
+void task_pir(void) {
+	u8 pir_on = gpio_read(GPIO_PIR) ? PIR_ON : !PIR_ON;
+	if(pir_on != s_last_pir) {
+		if(s_last_pir != 0xff || pir_on)
+			pir_activity(pir_on);
+		s_last_pir = pir_on;
+	}
+	meas_task();
+#if PM_ENABLE
+#if (!PIR_ON)
+	cpu_set_gpio_wakeup(GPIO_PIR, pir_on, 1);
+#else
+	cpu_set_gpio_wakeup(GPIO_PIR, !pir_on, 1);	// wake up on the next PIR edge
+#endif
+	if(s_meas == MEAS_SAMPLE)
+		cpu_set_gpio_wakeup(RC2417_OUT_PIN, Level_High, 1);	// presence ends the window at once
+	else
+		cpu_set_gpio_wakeup(RC2417_OUT_PIN, 0, 0);
+#endif
+}
+
+/* A bed setting was written: a running heartbeat gets the new period */
+void bed_cfg_changed(void) {
+	if(s_hb_timer)
+		hb_arm();
+}
+
+#endif // USE_BED_LOGIC

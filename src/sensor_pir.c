@@ -6,7 +6,7 @@
  */
 
 #include "tl_common.h"
-#if (DEV_SERVICES & SERVICE_PIR)
+#if (DEV_SERVICES & SERVICE_PIR) && !USE_BED_LOGIC
 #include "app_main.h"
 #if USE_SENSOR_LX
 #include "zcl_illuminance_level_sensing.h"

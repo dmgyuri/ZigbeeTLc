@@ -111,6 +111,7 @@
 #define BOARD_TS0202_PIR3			63 // TS0202_TZ3000_6ygjfyll, PIR BS-612, CR2450
 #define BOARD_ZG204Z				64 // HOBEIAN ZG-204Z PIR, CR2450 (PCB ZG-204ZL-3.0 without lux)
 //
+#define BOARD_ZG204ZM_BED			200 // ZG-204ZM / ZG-204ZS hardware, bed occupancy logic (fork, number far from upstream ones)
 //#define BOARD_ZG204ZS_V52			70 // https://github.com/pvvx/pvvx.github.io/issues/48
 //#define BOARD_NEXT				71 // For new devices, use the number 71!
 
