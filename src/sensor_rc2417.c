@@ -11,6 +11,16 @@
 
 _attribute_data_retention_ static u8 s_rc2417_powered = 0;
 
+#ifndef RC2417_PWR_PIN
+/* No power switch on the board: the radar is always powered (it runs its own low power cycle).
+ * "Power on" only marks it ready; "off" keeps it running, a restart just configures it again. */
+#define RC2417_ALWAYS_ON	1
+static void rc2417_power_on_hw(void) {
+	s_rc2417_powered = 1;
+}
+static void rc2417_power_off_hw(void) {
+}
+#else
 static void rc2417_power_on_hw(void) {
 	gpio_set_func(RC2417_PWR_PIN, AS_GPIO);
 	gpio_set_output_en(RC2417_PWR_PIN, 1);
@@ -29,6 +39,7 @@ static void rc2417_power_off_hw(void) {
 	gpio_setup_up_down_resistor(RC2417_PWR_PIN, PM_PIN_PULLUP_10K); // Maintain HIGH across deep retention sleep
 	s_rc2417_powered = 0;
 }
+#endif
 
 /* UART receive by DMA (drv_uart): the hardware FIFO holds only 4 bytes, and the main loop that reads the
  * replies can be busy for longer than 4 bytes take at 115200 baud (~0.35 ms). The DMA RX interrupt copies
@@ -339,6 +350,9 @@ void rc2417_cfg_changed(void) {
 void rc2417_wake_and_start(void) {
 	if(!zcl_occupAttr.radar_en)	// radar off: PIR only
 		return;
+#if RC2417_ALWAYS_ON
+	return;	// configured at boot (rc2417_init), always running
+#endif
 	if(!s_rc2417_powered && !rc2417_busy()) {	// (busy and unpowered: a power-cycle, which powers it on itself)
 		rc2417_power_on_hw();
 		cfg_begin(0);
@@ -349,6 +363,9 @@ void rc2417_wake_and_start(void) {
 }
 
 void rc2417_go_sleep(void) {
+#if RC2417_ALWAYS_ON
+	return;	// always powered: keep it running and configured (a running configuration finishes)
+#endif
 	s_cfg.state = CFG_IDLE;	// abort a running configuration
 	if(s_restart_timer)
 		TL_ZB_TIMER_CANCEL(&s_restart_timer);
@@ -393,6 +410,15 @@ u8 rc2417_is_powered(void) {
 }
 
 void rc2417_init(void) {
+#if RC2417_ALWAYS_ON
+	gpio_set_func(RC2417_OUT_PIN, AS_GPIO);
+	gpio_set_output_en(RC2417_OUT_PIN, 0);
+	gpio_set_input_en(RC2417_OUT_PIN, 1);
+	gpio_setup_up_down_resistor(RC2417_OUT_PIN, PM_PIN_PULLDOWN_100K);
+	rc2417_uart_deinit();
+	rc2417_power_on_hw();
+	cfg_begin(0);	// configure once: 150 ms, "AT" probe, parameters
+#else
 	// Configure power gate pin (PB5) as output, set HIGH (OFF)
 	gpio_set_func(RC2417_PWR_PIN, AS_GPIO);
 	gpio_set_input_en(RC2417_PWR_PIN, 0);
@@ -410,6 +436,7 @@ void rc2417_init(void) {
 	rc2417_uart_deinit();
 
 	s_rc2417_powered = 0;
+#endif
 }
 
 #endif // USE_SENSOR_RC2417

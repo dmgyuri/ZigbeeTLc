@@ -192,7 +192,7 @@ void _gpio_init(int anaRes_init_en) {
 							(PULL_WAKEUP_SRC_PB2<<4) |
 							(PULL_WAKEUP_SRC_PB3<<6));
 
-#if USE_SENSOR_RC2417
+#if USE_SENSOR_RC2417 && defined(RC2417_PWR_PIN)
 		u8 pb5_pull = rc2417_is_powered() ? PM_PIN_PULLDOWN_100K : PULL_WAKEUP_SRC_PB5;
 #else
 		u8 pb5_pull = PULL_WAKEUP_SRC_PB5;

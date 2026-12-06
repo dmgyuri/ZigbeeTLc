@@ -166,9 +166,14 @@ static void meas_task(void) {
 			meas_finish(2);
 			break;
 		}
-		s_meas = MEAS_SETTLE;
-		s_meas_timer = TL_ZB_TIMER_SCHEDULE(meas_timer_cb, NULL,
-				(zcl_occupAttr.bed_settle ? zcl_occupAttr.bed_settle : 1) * 1000);
+		if(zcl_occupAttr.bed_settle) {
+			s_meas = MEAS_SETTLE;
+			s_meas_timer = TL_ZB_TIMER_SCHEDULE(meas_timer_cb, NULL, zcl_occupAttr.bed_settle * 1000);
+		} else {	// no warm-up (radar always running): straight to the sample window
+			s_meas = MEAS_SAMPLE;
+			s_meas_timer = TL_ZB_TIMER_SCHEDULE(meas_timer_cb, NULL,
+					(zcl_occupAttr.bed_sample ? zcl_occupAttr.bed_sample : DEF_BED_SAMPLE_SEC) * 1000);
+		}
 		break;
 	case MEAS_SAMPLE:
 		if(rc2417_read_out())

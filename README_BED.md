@@ -1,17 +1,21 @@
 # ZG-204ZM ágyérzékelő firmware (ZigbeeTLc fork)
 
-Build target: `BOARD_ZG204ZM_BED` (200). Hardver: HOBEIAN/Tuya ZG-204ZM (és ZG-204ZS V5.2),
-TLSR8258 + Skyrelay RC24xx radar (a modulon RC2412FR felirat), PIR, fényérzékelő, 2×AAA.
-A logika: `src/bed_logic.c`. A radar-driver változatlanul az upstream `src/sensor_rc2417.c`.
+Build target: `BOARD_ZG204ZM_BED` (200), board-leírás: `src/board_zg204zm_bed.h`.
+Hardver: Tuya ZG-204ZM (TS0601 `_TZE200_juzago6i`), TLSR8258F512ET32 + Skyrelay RC2412FR radar, PIR, 2×AAA.
+A logika: `src/bed_logic.c`. Radar-driver: `src/sensor_rc2417.c`, RC2412-es parancskészlettel (`USE_RC2412_CMDS`)
+és tápkapcsoló nélküli módban (a radar mindig tápot kap, csak indításkor konfiguráljuk).
+
+Lábkiosztás (kimérve): radar OUT = PA0 (3. láb), radar UART = PB1/PB7 (6/17), PIR = PC1 (21),
+gomb = PC3 (23), LED = PD3 (32), fényérzékelő = PB6 (16, még nincs használva), SWS = PA7 (5).
 
 ## Működés
 
 1. Nyugalom: a radar áramtalanítva, az MCU alszik, a PIR felébreszti.
 2. Minden PIR-jel (fel- és lefutó él) újraindítja a csendidőt (alapértelmezés 60 s).
    Ha mérés közben jön PIR-jel, a mérés megszakad, és a csendidő újraindul.
-3. Lejárt csendidő után radarmérés: bekapcsolás és konfigurálás (kb. 3,5 s, ez egyben a bemelegedés),
-   utána `settle` mp várakozás, majd legfeljebb `sample` mp figyelés a radar OUT lábán.
-   Ha jelenlét van, a mérés azonnal véget ér. A végén a radar áramtalanítva.
+3. Lejárt csendidő után radarmérés: legfeljebb `sample` mp figyelés a radar OUT lábán
+   (`settle` > 0 esetén előtte ennyi mp várakozás). Ha jelenlét van, a mérés azonnal véget ér.
+   Ezen a nyákon nincs radar-tápkapcsoló: a radar a saját takarékos ciklusában fut, csak az MCU alszik.
 4. Ha van jelenlét: IN_BED. Ha nincs: OFF_BED. IN_BED → OFF_BED csak akkor, ha `confirm` darab
    további mérés (1 s szünettel) is üres ágyat mutat. Zigbee riport csak állapotváltáskor megy.
 5. IN_BED állapotban `heartbeat` percenként PIR nélkül is van mérés.
@@ -28,7 +32,7 @@ Az „ágy” távolsága a radar zónaküszöbeivel áll be. A 2–5 m-es és 5
 | 0x5108 | bool | radar engedélyezve | 1 |
 | 0x5109 | bool | LED villog PIR-re | 0 |
 | 0x5110 | uint16 | heartbeat IN_BED-ben, perc (1..1440) | 30 |
-| 0x5111 | uint8 | settle, mp (0..30) | 2 |
+| 0x5111 | uint8 | settle, mp (0..30) | 0 |
 | 0x5112 | uint8 | sample ablak, mp (1..60) | 3 |
 | 0x5113 | uint8 | extra megerősítő mérés OFF_BED előtt (0..5) | 1 |
 
