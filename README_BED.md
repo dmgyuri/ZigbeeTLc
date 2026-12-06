@@ -19,6 +19,7 @@ gomb = PC3 (23), LED = PD3 (32), fényérzékelő = PB6 (16, még nincs használ
 4. Ha van jelenlét: IN_BED. Ha nincs: OFF_BED. IN_BED → OFF_BED csak akkor, ha `confirm` darab
    további mérés (1 s szünettel) is üres ágyat mutat. Zigbee riport csak állapotváltáskor megy.
 5. IN_BED állapotban `heartbeat` percenként PIR nélkül is van mérés.
+7. Csak radar mód (0x5115, alapból be): OFF_BED-ben a radar jelenlétének kezdete is elindítja a csendidőt; ha a jelenlét előtte megszűnik, nincs mérés. Így IN_BED = kb. 60 mp folyamatos radar-jelenlét, PIR nélkül is.
 6. Mivel a radar folyamatosan fut: IN_BED-ben, ha a radar OUT leesik, azonnal mérés indul (nem kell a heartbeatre várni).
 
 A radar `AT+HOLD=10`: az OUT 10 mp-cel az utolsó észlelés után esik le (a várakozást a PIR-csendidő adja).
@@ -39,6 +40,7 @@ Az „ágy” távolsága a radar zónaküszöbeivel áll be. A 2–5 m-es és 5
 | 0x5111 | uint8 | settle, mp (0..30) | 0 |
 | 0x5112 | uint8 | sample ablak, mp (1..60) | 3 |
 | 0x5113 | uint8 | extra megerősítő mérés OFF_BED előtt (0..5) | 1 |
+| 0x5115 | bool | csak radar: a radar jelenléte is indítja a csendidőt, PIR nélkül is működik | 1 |
 | 0x5114 | bool | diagnosztika: 0x0000 bit1 = PIR, bit2 = radar OUT élőben (nem mentődik) | 0 |
 
 Tasmota példák (a `0x1234` helyére az eszköz címe vagy neve kerül):

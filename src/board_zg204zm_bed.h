@@ -41,6 +41,7 @@
 #define DEF_BED_SETTLE_SEC		0	// radar always on: no warm-up needed
 #define DEF_BED_SAMPLE_SEC		3	// seconds watching OUT
 #define DEF_BED_CONFIRM			1	// extra checks before IN_BED -> OFF_BED
+#define DEF_BED_RADAR_ONLY		1	// radar presence starts the quiet timer too: works without the PIR
 #define DEF_BED_RADAR_HOLD_SEC	10	// AT+HOLD: radar OUT falls 10 s after the last detection
 #define DEF_MOTION_LED			0	// no LED blink on motion in the bedroom
 
@@ -83,6 +84,7 @@
 #define PC1_FUNC			AS_GPIO
 #define PC1_OUTPUT_ENABLE	0
 #define PC1_INPUT_ENABLE	1
+#define PULL_WAKEUP_SRC_PC1	PM_PIN_PULLDOWN_100K	// PIR often not populated on this PCB: no floating input
 
 // RC2412 Default Zone Thresholds: only the bed (zone 1, 0-2 m) should count
 #define DEF_RC2417_ZONE1_M_THRES	14	// Zone 1 (0-2m) Motion threshold (0..99)

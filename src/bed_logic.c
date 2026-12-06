@@ -241,6 +241,15 @@ void task_pir(void) {
 	u8 out = rc2417_read_out();
 	if(s_last_out && !out && s_in_bed && s_meas == MEAS_IDLE && !s_quiet_timer)
 		meas_start();
+	/* Radar-only (0x5115): OFF_BED and the radar starts seeing someone -> quiet timer, as a PIR edge would
+	 * (no LED, no abort); presence gone before it expires -> no check. IN_BED is then reached after
+	 * 'delay' s of continuous radar presence even without a PIR. */
+	if(zcl_occupAttr.bed_radar_only && !s_in_bed && s_meas == MEAS_IDLE) {
+		if(out && !s_last_out && !s_quiet_timer)
+			s_quiet_timer = TL_ZB_TIMER_SCHEDULE(quiet_timer_cb, NULL, quiet_ms());
+		else if(!out && s_last_out && s_quiet_timer && !(gpio_read(GPIO_PIR) ? PIR_ON : !PIR_ON))
+			TL_ZB_TIMER_CANCEL(&s_quiet_timer);
+	}
 	s_last_out = out;
 #endif
 	if(zcl_occupAttr.bed_debug)
@@ -256,8 +265,8 @@ void task_pir(void) {
 	else if(zcl_occupAttr.bed_debug)
 		cpu_set_gpio_wakeup(RC2417_OUT_PIN, !rc2417_read_out(), 1);	// debug: every OUT change
 #if RC2417_ALWAYS_ON
-	else if(s_in_bed && rc2417_read_out())
-		cpu_set_gpio_wakeup(RC2417_OUT_PIN, Level_Low, 1);	// IN_BED: wake up when OUT falls
+	else if(s_in_bed || zcl_occupAttr.bed_radar_only)
+		cpu_set_gpio_wakeup(RC2417_OUT_PIN, !rc2417_read_out(), 1);	// wake up on OUT changes
 #endif
 	else
 		cpu_set_gpio_wakeup(RC2417_OUT_PIN, 0, 0);
