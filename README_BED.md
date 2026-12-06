@@ -40,7 +40,8 @@ Tasmota példák (a `0x1234` helyére az eszköz címe vagy neve kerül):
 
 ```
 ZbSend {"Device":"0x1234","Write":{"0406/0010":60}}
-ZbSend {"Device":"0x1234","Write":{"0406/5110":30}}
+ZbSend {"Device":"0x1234","Write":{"0406/5110%21":30}}   # saját attribútumnál típus kell: %10 bool, %20 uint8, %21 uint16
+ZbSend {"Device":"0x1234","Write":{"0406/5109%10":1}}    # LED villog PIR-re (teszteléshez)
 ZbSend {"Device":"0x1234","Read":{"0406/0000":1}}
 ZbBind {"Device":"0x1234","Cluster":"0x0406"}
 ```
