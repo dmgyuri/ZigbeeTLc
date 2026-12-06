@@ -86,7 +86,7 @@
 
 // RC2412 Default Zone Thresholds: only the bed (zone 1, 0-2 m) should count
 #define DEF_RC2417_ZONE1_M_THRES	14	// Zone 1 (0-2m) Motion threshold (0..99)
-#define DEF_RC2417_ZONE1_S_THRES	2	// Zone 1 (0-2m) Still threshold (0..99)
+#define DEF_RC2417_ZONE1_S_THRES	12	// Zone 1 (0-2m) Still threshold (0..99): 2 = false presence, 30 = misses a person (tested)
 #define DEF_RC2417_ZONE2_M_THRES	99	// Zone 2 (2-5m) Motion threshold (0..99)
 #define DEF_RC2417_ZONE2_S_THRES	99	// Zone 2 (2-5m) Still threshold (0..99)
 #define DEF_RC2417_ZONE3_M_THRES	99	// Zone 3 (5-10m) Motion threshold (0..99)

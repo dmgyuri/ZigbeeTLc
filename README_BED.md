@@ -32,7 +32,7 @@ Az „ágy” távolsága a radar zónaküszöbeivel áll be. A 2–5 m-es és 5
 |---|---|---|---|
 | 0x0000 | bitmap8 | bit0 = IN_BED (riportolt) | – |
 | 0x0010 | uint16 | PIR csendidő mérés előtt, mp | 60 |
-| 0x5101–0x5106 | uint8 | radar zónaküszöbök (Z1 mozgás/álló, Z2…, Z3…), 0..99 | 14/2/99/99/99/99 |
+| 0x5101–0x5106 | uint8 | radar zónaküszöbök (Z1 mozgás/álló, Z2…, Z3…), 0..99 | 14/12/99/99/99/99 |
 | 0x5108 | bool | radar engedélyezve | 1 |
 | 0x5109 | bool | LED villog PIR-re | 0 |
 | 0x5110 | uint16 | heartbeat IN_BED-ben, perc (1..1440) | 30 |
