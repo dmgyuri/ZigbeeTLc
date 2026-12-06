@@ -548,6 +548,7 @@ const zclAttrInfo_t dhum_attrTbl[] =
 #define ZCL_ATTRID_BED_SETTLE			0x5111	// UINT8, seconds (0..30)
 #define ZCL_ATTRID_BED_SAMPLE			0x5112	// UINT8, seconds (1..60)
 #define ZCL_ATTRID_BED_CONFIRM			0x5113	// UINT8, extra checks (0..5)
+#define ZCL_ATTRID_BED_DEBUG			0x5114	// BOOLEAN, report PIR / radar OUT levels (not saved)
 #endif
 
 zcl_occupancyAttr_t zcl_occupAttr = {
@@ -609,6 +610,7 @@ const zclAttrInfo_t occupancy_attrTbl[] = {
 	{ ZCL_ATTRID_BED_SETTLE,           ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.bed_settle},
 	{ ZCL_ATTRID_BED_SAMPLE,           ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.bed_sample},
 	{ ZCL_ATTRID_BED_CONFIRM,          ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.bed_confirm},
+	{ ZCL_ATTRID_BED_DEBUG,            ZCL_DATA_TYPE_BOOLEAN, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.bed_debug},
 #endif
 	{ ZCL_ATTRID_GLOBAL_CLUSTER_REVISION, ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ,  (u8*)&zcl_attr_global_clusterRevision},
 };
@@ -940,8 +942,8 @@ void zcl_occupanceConfig_save(int init) {
 			|| occupancy_save.bed_settle != zcl_occupAttr.bed_settle
 			|| occupancy_save.bed_sample != zcl_occupAttr.bed_sample
 			|| occupancy_save.bed_confirm != zcl_occupAttr.bed_confirm);
-		if(bed_changed)
-			bed_cfg_changed();
+		if(zcl_occupAttr.bed_debug) zcl_occupAttr.bed_debug = 1;
+		bed_cfg_changed();	// cheap: heartbeat period, debug bits
 #endif
 		int cfg_changed = (occupancy_save.delay != zcl_occupAttr.delay
 #if USE_SENSOR_XBR818 || USE_SENSOR_RC2417

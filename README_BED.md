@@ -35,6 +35,7 @@ Az „ágy” távolsága a radar zónaküszöbeivel áll be. A 2–5 m-es és 5
 | 0x5111 | uint8 | settle, mp (0..30) | 0 |
 | 0x5112 | uint8 | sample ablak, mp (1..60) | 3 |
 | 0x5113 | uint8 | extra megerősítő mérés OFF_BED előtt (0..5) | 1 |
+| 0x5114 | bool | diagnosztika: 0x0000 bit1 = PIR, bit2 = radar OUT élőben (nem mentődik) | 0 |
 
 Tasmota példák (a `0x1234` helyére az eszköz címe vagy neve kerül):
 

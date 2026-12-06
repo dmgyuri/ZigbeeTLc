@@ -44,6 +44,7 @@ static ev_timer_event_t *s_meas_timer;	// settle / sample phase
 static u8 s_meas;			// MEAS_*
 static u8 s_absent;			// consecutive checks without presence while IN_BED
 static u8 s_last_pir = 0xff;	// 0xff: first call
+static u8 s_in_bed;			// bed state (bit 0 of the occupancy attribute)
 
 static void meas_start(void);
 static s32 meas_timer_cb(void *arg);
@@ -64,12 +65,27 @@ static void timer_cancel(ev_timer_event_t **t) {
 /*******************************************************************
  * State change and report
  */
+/* Occupancy attribute: bit 0 = IN_BED; with the debug attribute (0x5114) also
+ * bit 1 = PIR level, bit 2 = radar OUT level, both live. */
+static void occ_update(void) {
+	u8 occ = s_in_bed ? BED_OCC_IN_BED : 0;
+	if(zcl_occupAttr.bed_debug) {
+		if(gpio_read(GPIO_PIR) ? PIR_ON : !PIR_ON)
+			occ |= BED_OCC_DBG_PIR;
+		if(rc2417_read_out())
+			occ |= BED_OCC_DBG_RADAR;
+	}
+	if(zcl_occupAttr.occupancy != occ) {
+		zcl_occupAttr.occupancy = occ;
+		g_sensorAppCtx.reportFlg = FLG_CHECK_REPORT; // check report table -> report goes out
+	}
+}
+
 static void bed_set_state(u8 in_bed) {
-	u8 occ = in_bed ? BED_OCC_IN_BED : 0;
-	if(zcl_occupAttr.occupancy == occ)
+	if(s_in_bed == in_bed)
 		return;	// no change: no radio traffic
-	zcl_occupAttr.occupancy = occ;
-	g_sensorAppCtx.reportFlg = FLG_CHECK_REPORT; // check report table -> report goes out
+	s_in_bed = in_bed;
+	occ_update();
 #if USE_REMOTE_ONOFF
 	zcl_onOffAttr_t *pOnOff = zcl_onoffAttrGet();
 	if(in_bed) {
@@ -114,7 +130,7 @@ static void meas_finish(u8 result) {
 		s_absent = 0;
 		bed_set_state(1);
 	} else if(result == 0) {
-		if((zcl_occupAttr.occupancy & BED_OCC_IN_BED) && s_absent < zcl_occupAttr.bed_confirm) {
+		if(s_in_bed && s_absent < zcl_occupAttr.bed_confirm) {
 			s_absent++;
 			/* confirm the empty bed with another check: radar off for 1 s first (a clean power-up) */
 			s_meas = MEAS_WAIT;
@@ -124,7 +140,7 @@ static void meas_finish(u8 result) {
 		s_absent = 0;
 		bed_set_state(0);
 	}
-	if(zcl_occupAttr.occupancy & BED_OCC_IN_BED)
+	if(s_in_bed)
 		hb_arm();
 	else
 		timer_cancel(&s_hb_timer);
@@ -218,6 +234,8 @@ void task_pir(void) {
 		s_last_pir = pir_on;
 	}
 	meas_task();
+	if(zcl_occupAttr.bed_debug)
+		occ_update();
 #if PM_ENABLE
 #if (!PIR_ON)
 	cpu_set_gpio_wakeup(GPIO_PIR, pir_on, 1);
@@ -226,6 +244,8 @@ void task_pir(void) {
 #endif
 	if(s_meas == MEAS_SAMPLE)
 		cpu_set_gpio_wakeup(RC2417_OUT_PIN, Level_High, 1);	// presence ends the window at once
+	else if(zcl_occupAttr.bed_debug)
+		cpu_set_gpio_wakeup(RC2417_OUT_PIN, !rc2417_read_out(), 1);	// debug: every OUT change
 	else
 		cpu_set_gpio_wakeup(RC2417_OUT_PIN, 0, 0);
 #endif
@@ -235,6 +255,7 @@ void task_pir(void) {
 void bed_cfg_changed(void) {
 	if(s_hb_timer)
 		hb_arm();
+	occ_update();	// debug bits on/off
 }
 
 #endif // USE_BED_LOGIC

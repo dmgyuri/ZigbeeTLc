@@ -8,7 +8,9 @@
 #if USE_BED_LOGIC
 
 /* Occupancy attribute (0x0406/0x0000) bits in bed mode */
-#define BED_OCC_IN_BED		0x01	// Bit 0: someone is in bed (the only bit that changes the reported state)
+#define BED_OCC_IN_BED		0x01	// Bit 0: someone is in bed
+#define BED_OCC_DBG_PIR		0x02	// Bit 1: PIR level, only with the debug attribute (0x5114)
+#define BED_OCC_DBG_RADAR	0x04	// Bit 2: radar OUT level, only with the debug attribute
 
 void task_pir(void);			// main loop: PIR edges, measurement phases (replaces sensor_pir.c)
 void bed_cfg_changed(void);		// a bed setting was written

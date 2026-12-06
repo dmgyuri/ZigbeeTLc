@@ -206,6 +206,7 @@ typedef struct {
 	u8 bed_settle;		// seconds after radar configuration before OUT counts
 	u8 bed_sample;		// seconds watching OUT
 	u8 bed_confirm;		// extra checks without presence before IN_BED -> OFF_BED
+	u8 bed_debug;		// 1: report PIR and radar OUT levels too (not saved)
 #endif
 } zcl_occupancyAttr_t;
 
