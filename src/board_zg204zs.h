@@ -43,6 +43,7 @@
 #define DEF_BED_SAMPLE_SEC		3	// seconds watching OUT
 #define DEF_BED_CONFIRM			1	// extra checks before IN_BED -> OFF_BED
 #define DEF_MOTION_LED			0	// no LED blink on motion in the bedroom
+#define USE_RC2412_CMDS			1	// radar RC2412FR: command set of the Tuya stock firmware (no RESET/OUTTRI/START)
 #else
 #define BLE_MODEL_STR		"ZG-204ZS"
 #define BLE_MAN_STR			"Sonoff"
@@ -103,7 +104,11 @@
 #define DEF_RC2417_ZONE3_M_THRES	10	// Zone 3 (5-10m) Motion threshold (0..99)
 #define DEF_RC2417_ZONE3_S_THRES	4	// Zone 3 (5-10m) Still threshold (0..99)
 #endif
+#if USE_RC2412_CMDS
+#define DEF_RC2417_TRITH			2	// as the RC2412 stock firmware
+#else
 #define DEF_RC2417_TRITH			1	// Consecutive trigger scans (1..10) - 1 for instant response
+#endif
 #define DEF_RC2417_ENABLE			1	// Radar on; 0 = PIR only, the radar is never powered
 
 #define GPIO_PIR			GPIO_PD4

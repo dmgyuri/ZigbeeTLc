@@ -169,6 +169,11 @@ static void cfg_add(const char *cmd, u32 val, u16 post_ms) {
  * commands). */
 static void cfg_build(void) {
 	s_cfg.n = 0;
+#if USE_RC2412_CMDS
+	/* RC2412FR (Tuya TS0601 _TZE200_juzago6i stock firmware, sniffed): "AT" probe, parameters, no
+	 * AT+RESET / AT+OUTTRI / AT+START: the radar tracks and drives OUT on its own. */
+	cfg_add("AT", RC2417_NO_VAL, 0);
+#endif
 	cfg_add("AT+HOLD=", zcl_occupAttr.delay ? zcl_occupAttr.delay : DEF_OCCUPANCY_DELAY, 0);
 	cfg_add("AT+MR1TH=", 1000, 0);
 	cfg_add("AT+MR2TH=", zcl_occupAttr.zone2_m_thres ? zcl_occupAttr.zone2_m_thres : DEF_RC2417_ZONE2_M_THRES, 0);
@@ -176,10 +181,18 @@ static void cfg_build(void) {
 	cfg_add("AT+R1TH=", zcl_occupAttr.zone1_s_thres ? zcl_occupAttr.zone1_s_thres : DEF_RC2417_ZONE1_S_THRES, 0);
 	cfg_add("AT+R2TH=", zcl_occupAttr.zone2_s_thres ? zcl_occupAttr.zone2_s_thres : DEF_RC2417_ZONE2_S_THRES, 0);
 	cfg_add("AT+R3TH=", zcl_occupAttr.zone3_s_thres ? zcl_occupAttr.zone3_s_thres : DEF_RC2417_ZONE3_S_THRES, 0);
+#if USE_RC2412_CMDS
+	cfg_add("AT+FTIME=", 500, 0);	// values of the stock firmware
+	cfg_add("AT+STIME=", 200, 0);
+	cfg_add("AT+TAGOUT=", 0, 0);	// no UART streaming
+	cfg_add("AT+TRITH=", zcl_occupAttr.trith ? zcl_occupAttr.trith : DEF_RC2417_TRITH, 0);
+	cfg_add("AT+ONTH=", 1, 0);
+#else
 	cfg_add("AT+TAGOUT=", 0, 0);	// no UART streaming
 	cfg_add("AT+RESET", RC2417_NO_VAL, 500);
 	cfg_add("AT+OUTTRI=", 1, 0);	// hardware output on pin O (PB6)
 	cfg_add("AT+START", RC2417_NO_VAL, 0);
+#endif
 }
 
 static void cfg_send_current(void) {
@@ -204,8 +217,10 @@ static void cfg_next(u8 ok) {
 	if(!ok) {
 		if(s_cfg.idx == 0)
 			s_cfg.silent = 1;	// AT+HOLD unanswered: don't wait 3 x 600 ms per command
+#if !USE_RC2412_CMDS	// RC2412: no AT+START at the end
 		if(s_cfg.idx == s_cfg.n - 1)
-			s_cfg.start_failed = 1;	// AT+START (last command) not acknowledged: radar not tracking
+			s_cfg.start_failed = 1;
+#endif	// AT+START (last command) not acknowledged: radar not tracking
 	}
 	s_cfg.idx++;
 	s_cfg.attempt = 0;
@@ -338,10 +353,12 @@ void rc2417_go_sleep(void) {
 	if(s_restart_timer)
 		TL_ZB_TIMER_CANCEL(&s_restart_timer);
 	if(s_rc2417_powered) {
+#if !USE_RC2412_CMDS	// the RC2412 stock firmware just cuts the power
 		rc2417_uart_init();
 		rc2417_uart_send_line("AT+SLEEP", RC2417_NO_VAL);
 		sleep_ms(5);	// let the last byte leave the UART
 		rc2417_uart_deinit();
+#endif
 		rc2417_power_off_hw();
 #if PM_ENABLE
 		cpu_set_gpio_wakeup(RC2417_OUT_PIN, 0, 0);
