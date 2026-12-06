@@ -19,6 +19,7 @@ gomb = PC3 (23), LED = PD3 (32), fényérzékelő = PB6 (16, még nincs használ
 4. Ha van jelenlét: IN_BED. Ha nincs: OFF_BED. IN_BED → OFF_BED csak akkor, ha `confirm` darab
    további mérés (1 s szünettel) is üres ágyat mutat. Zigbee riport csak állapotváltáskor megy.
 5. IN_BED állapotban `heartbeat` percenként PIR nélkül is van mérés.
+6. Mivel a radar folyamatosan fut: IN_BED-ben, ha a radar OUT leesik, azonnal mérés indul (nem kell a heartbeatre várni).
 
 A radar `AT+HOLD=10`: az OUT 10 mp-cel az utolsó észlelés után esik le (a várakozást a PIR-csendidő adja).
 Tasmotában kapcsold ki a 90 mp-es automatikus occupancy-nullázást: `ZbOccupancy <eszköz>,0`.

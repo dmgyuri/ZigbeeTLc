@@ -45,6 +45,7 @@ static u8 s_meas;			// MEAS_*
 static u8 s_absent;			// consecutive checks without presence while IN_BED
 static u8 s_last_pir = 0xff;	// 0xff: first call
 static u8 s_in_bed;			// bed state (bit 0 of the occupancy attribute)
+static u8 s_last_out;		// radar OUT level seen by the last task_pir()
 
 static void meas_start(void);
 static s32 meas_timer_cb(void *arg);
@@ -234,6 +235,14 @@ void task_pir(void) {
 		s_last_pir = pir_on;
 	}
 	meas_task();
+#if RC2417_ALWAYS_ON
+	/* The radar runs all the time: when it stops seeing presence while IN_BED, check at once
+	 * instead of waiting for the heartbeat (leaving the bed can be quicker than the radar's hold). */
+	u8 out = rc2417_read_out();
+	if(s_last_out && !out && s_in_bed && s_meas == MEAS_IDLE && !s_quiet_timer)
+		meas_start();
+	s_last_out = out;
+#endif
 	if(zcl_occupAttr.bed_debug)
 		occ_update();
 #if PM_ENABLE
@@ -246,6 +255,10 @@ void task_pir(void) {
 		cpu_set_gpio_wakeup(RC2417_OUT_PIN, Level_High, 1);	// presence ends the window at once
 	else if(zcl_occupAttr.bed_debug)
 		cpu_set_gpio_wakeup(RC2417_OUT_PIN, !rc2417_read_out(), 1);	// debug: every OUT change
+#if RC2417_ALWAYS_ON
+	else if(s_in_bed && rc2417_read_out())
+		cpu_set_gpio_wakeup(RC2417_OUT_PIN, Level_Low, 1);	// IN_BED: wake up when OUT falls
+#endif
 	else
 		cpu_set_gpio_wakeup(RC2417_OUT_PIN, 0, 0);
 #endif

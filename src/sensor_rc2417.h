@@ -6,6 +6,12 @@
 #ifndef _SENSOR_RC2417_H_
 #define _SENSOR_RC2417_H_
 
+#ifndef RC2417_PWR_PIN
+#define RC2417_ALWAYS_ON	1	// no power switch on the board: radar always powered
+#else
+#define RC2417_ALWAYS_ON	0
+#endif
+
 void rc2417_init(void);
 void rc2417_wake_and_start(void);
 void rc2417_go_sleep(void);

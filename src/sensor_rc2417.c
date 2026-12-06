@@ -14,7 +14,6 @@ _attribute_data_retention_ static u8 s_rc2417_powered = 0;
 #ifndef RC2417_PWR_PIN
 /* No power switch on the board: the radar is always powered (it runs its own low power cycle).
  * "Power on" only marks it ready; "off" keeps it running, a restart just configures it again. */
-#define RC2417_ALWAYS_ON	1
 static void rc2417_power_on_hw(void) {
 	s_rc2417_powered = 1;
 }
