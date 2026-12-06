@@ -20,6 +20,9 @@ gomb = PC3 (23), LED = PD3 (32), fényérzékelő = PB6 (16, még nincs használ
    további mérés (1 s szünettel) is üres ágyat mutat. Zigbee riport csak állapotváltáskor megy.
 5. IN_BED állapotban `heartbeat` percenként PIR nélkül is van mérés.
 
+A radar `AT+HOLD=10`: az OUT 10 mp-cel az utolsó észlelés után esik le (a várakozást a PIR-csendidő adja).
+Tasmotában kapcsold ki a 90 mp-es automatikus occupancy-nullázást: `ZbOccupancy <eszköz>,0`.
+
 Az „ágy” távolsága a radar zónaküszöbeivel áll be. A 2–5 m-es és 5–10 m-es zóna alapból 99 (legkevésbé érzékeny).
 
 ## Zigbee attribútumok (Occupancy Sensing cluster 0x0406, endpoint 1)

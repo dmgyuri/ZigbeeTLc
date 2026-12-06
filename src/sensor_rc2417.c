@@ -185,7 +185,12 @@ static void cfg_build(void) {
 	 * AT+RESET / AT+OUTTRI / AT+START: the radar tracks and drives OUT on its own. */
 	cfg_add("AT", RC2417_NO_VAL, 0);
 #endif
+#if USE_BED_LOGIC
+	/* Bed logic: OUT must fall soon after the bed is left, the PIR quiet time does the waiting */
+	cfg_add("AT+HOLD=", DEF_BED_RADAR_HOLD_SEC, 0);
+#else
 	cfg_add("AT+HOLD=", zcl_occupAttr.delay ? zcl_occupAttr.delay : DEF_OCCUPANCY_DELAY, 0);
+#endif
 	cfg_add("AT+MR1TH=", 1000, 0);
 	cfg_add("AT+MR2TH=", zcl_occupAttr.zone2_m_thres ? zcl_occupAttr.zone2_m_thres : DEF_RC2417_ZONE2_M_THRES, 0);
 	cfg_add("AT+MR3TH=", zcl_occupAttr.zone3_m_thres ? zcl_occupAttr.zone3_m_thres : DEF_RC2417_ZONE3_M_THRES, 0);

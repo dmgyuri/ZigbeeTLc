@@ -41,6 +41,7 @@
 #define DEF_BED_SETTLE_SEC		0	// radar always on: no warm-up needed
 #define DEF_BED_SAMPLE_SEC		3	// seconds watching OUT
 #define DEF_BED_CONFIRM			1	// extra checks before IN_BED -> OFF_BED
+#define DEF_BED_RADAR_HOLD_SEC	10	// AT+HOLD: radar OUT falls 10 s after the last detection
 #define DEF_MOTION_LED			0	// no LED blink on motion in the bedroom
 
 // Battery & RF Power
