@@ -27,6 +27,11 @@ Tasmotában kapcsold ki a 90 mp-es automatikus occupancy-nullázást: `ZbOccupan
 
 Az „ágy” távolsága a radar zónaküszöbeivel áll be. A 2–5 m-es és 5–10 m-es zóna alapból 99 (legkevésbé érzékeny).
 
+## Gomb és párosítás
+
+- Rövid gombnyomás: az Occupancy (0x0406/0x0000) mindig elmegy, Tasmota-beállítás nélkül is (ha nincs bind, a koordinátornak), az akkumulátor-adatokkal együtt.
+- Hosszú nyomás (kb. 7 mp) vagy első indítás programozás után: gyári alaphelyzet, majd 30 mp párosítási ablak. Ezalatt a LED gyorsan villog, az eszköz nem alszik el, és 3 mp-enként újrapróbálja a csatlakozást. Sikeres join után 10 lassú villanás, 30 mp után sikertelenül a LED kialszik és az eszköz elalszik (később ritkábban újrapróbál).
+
 ## Zigbee attribútumok (Occupancy Sensing cluster 0x0406, endpoint 1)
 
 | Attr | Típus | Jelentés | Alap |

@@ -22,6 +22,9 @@
 #include "ble_cfg.h"
 #include "bthome_beacon.h"
 #endif
+#if USE_BED_LOGIC
+#include "bed_logic.h"
+#endif
 
 /**********************************************************************
  * LOCAL CONSTANTS
@@ -218,6 +221,9 @@ void task_keys(void) {
 			g_sensorAppCtx.key_on_flag = 0xff;
 			g_sensorAppCtx.keyPressedTime = clock_time();
 			app_set_thb_report();
+#if USE_BED_LOGIC
+			bed_button_report();
+#endif
 #if !USE_BLE
 			if(zb_isDeviceJoinedNwk() && !g_sensorAppCtx.linkDown) {
 				app_fastPollWindow(20*1000);

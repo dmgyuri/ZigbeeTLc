@@ -443,6 +443,10 @@ void app_task(void)
 					g_sensorAppCtx.timerTaskEvt = TL_ZB_TIMER_SCHEDULE(sensors_timer_cb, NULL, SENSORS_TIMER_MS);
 			}
 			sws_buffer_flush();
+#ifdef PAIRING_WINDOW_SEC
+			extern u8 app_pairing;
+			if(!app_pairing)	// pairing window: stay awake
+#endif
 #if USE_SENSOR_RC2417
 			if(!rc2417_busy())	// radar configuration running: stay awake
 #endif

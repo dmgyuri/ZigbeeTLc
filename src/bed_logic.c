@@ -280,4 +280,33 @@ void bed_cfg_changed(void) {
 	occ_update();	// debug bits on/off
 }
 
+/* Button press: report occupancy. app_set_thb_report() covers only reporting entries with
+ * minInterval > 0 (minInterval 0 = on change only), and a freshly paired device may have none:
+ * send it here then, to the binding if there is one, else to the coordinator. */
+void bed_button_report(void) {
+	if(!zb_isDeviceJoinedNwk() || g_sensorAppCtx.linkDown)
+		return;
+	for(int i = 0; i < ZCL_REPORTING_TABLE_NUM; i++) {
+		reportCfgInfo_t *e = &reportingTab.reportCfgInfo[i];
+		if(e->used && e->clusterID == ZCL_CLUSTER_MS_OCCUPANCY_SENSING && e->attrID == ZCL_ATTRID_OCCUPANCY
+			&& e->endPoint == SENSOR_DEVICE_ENDPOINT && e->minInterval != 0 && e->maxInterval != 0xFFFF)
+			return;	// app_set_thb_report() sends it
+	}
+	zclAttrInfo_t *a = zcl_findAttribute(SENSOR_DEVICE_ENDPOINT, ZCL_CLUSTER_MS_OCCUPANCY_SENSING, ZCL_ATTRID_OCCUPANCY);
+	if(!a)
+		return;
+	epInfo_t dst;
+	TL_SETSTRUCTCONTENT(dst, 0);
+	dst.profileId = HA_PROFILE_ID;
+	if(zb_bindingTblSearched(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, SENSOR_DEVICE_ENDPOINT)) {
+		dst.dstAddrMode = APS_DSTADDR_EP_NOTPRESETNT;
+	} else {
+		dst.dstAddrMode = APS_SHORT_DSTADDR_WITHEP;
+		dst.dstAddr.shortAddr = 0x0000;
+		dst.dstEp = 1;
+	}
+	zcl_sendReportCmd(SENSOR_DEVICE_ENDPOINT, &dst, TRUE, ZCL_FRAME_SERVER_CLIENT_DIR,
+		ZCL_CLUSTER_MS_OCCUPANCY_SENSING, a->id, a->type, a->data);
+}
+
 #endif // USE_BED_LOGIC

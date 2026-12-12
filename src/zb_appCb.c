@@ -78,6 +78,36 @@ ota_callBack_t sensorDevice_otaCb =
 /**********************************************************************
  * FUNCTIONS
  */
+#ifdef PAIRING_WINDOW_SEC
+/* Pairing window: after a factory reset (long press) or a first start the LED blinks and the
+ * device stays awake, steering every few seconds, until it joins or the window ends. */
+static ev_timer_event_t *timerPairEvt;
+u8 app_pairing;
+
+static void app_pairingStop(void) {
+	app_pairing = 0;
+	if(timerPairEvt)
+		TL_ZB_TIMER_CANCEL(&timerPairEvt);
+	light_blink_stop();
+	light_off();
+}
+
+static s32 app_pairingTimeoutCb(void *arg) {
+	timerPairEvt = NULL;
+	app_pairingStop();
+	return -1;
+}
+
+static void app_pairingStart(void) {
+	app_pairing = 1;
+	light_blink_stop();
+	light_blink_start(255, 250, 250);	// fast blink, stopped by app_pairingStop()
+	if(timerPairEvt)
+		TL_ZB_TIMER_CANCEL(&timerPairEvt);
+	timerPairEvt = TL_ZB_TIMER_SCHEDULE(app_pairingTimeoutCb, NULL, PAIRING_WINDOW_SEC * 1000);
+}
+#endif
+
 s32 sensorDevice_bdbNetworkSteerStart(void *arg){
 
 	if(bdb_networkSteerStart() == BDB_STATE_COMMISSIONING_BUSY)
@@ -118,6 +148,10 @@ inline void sensorDevice_rejoin_faillure_timer_set(void) {
 		period = 55 << 10; // (ms), 56.32 sec
 	else // g_sensorAppCtx.rejoin_cnt > 32 ...
 		period = g_sensorAppCtx.rejoin_cnt << 11; //(ms), 32*2048..255*2048, 65..522 sec
+#ifdef PAIRING_WINDOW_SEC
+	if(app_pairing)
+		period = 3000;	// pairing window: try again soon
+#endif
 	g_sensorAppCtx.timerSteerEvt = TL_ZB_TIMER_SCHEDULE(sensorDevice_bdbNetworkSteerStart, NULL, period);
 }
 
@@ -256,6 +290,9 @@ void zb_bdbInitCb(u8 status, u8 joinedNetwork){
 			}
 
 			g_sensorAppCtx.timerSteerEvt = TL_ZB_TIMER_SCHEDULE(sensorDevice_bdbNetworkSteerStart, NULL, jitter);
+#ifdef PAIRING_WINDOW_SEC
+			app_pairingStart();
+#endif
 
 #if USE_BLE
 			g_dualModeInfo.bleStart = 1;
@@ -375,6 +412,10 @@ void zb_bdbCommissioningCb(u8 status, void *arg){
 			rj_tcRejoin = 0;
 #endif
 			app_saveNwkChannel();
+#ifdef PAIRING_WINDOW_SEC
+			if(app_pairing)
+				app_pairingStop();
+#endif
 #if USE_BLINK_LED
 			light_blink_start(10, 500, 500);
 #endif
