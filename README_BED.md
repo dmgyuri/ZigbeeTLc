@@ -33,7 +33,7 @@ Az „ágy” távolsága a radar zónaküszöbeivel áll be. A 2–5 m-es és 5
 |---|---|---|---|
 | 0x0000 | bitmap8 | bit0 = IN_BED (riportolt) | – |
 | 0x0010 | uint16 | PIR csendidő mérés előtt, mp | 60 |
-| 0x5101–0x5106 | uint8 | radar zónaküszöbök (Z1 mozgás/álló, Z2…, Z3…), 0..99 | 14/12/99/99/99/99 |
+| 0x5101–0x5106 | uint8 | radar zónaküszöbök (Z1 mozgás/álló, Z2…, Z3…), 0..99; 0x5101 = AT+MR1TH (0 = kikapcsolva, 1000-et küld) | 14/12/99/99/99/99 |
 | 0x5108 | bool | radar engedélyezve | 1 |
 | 0x5109 | bool | LED villog PIR-re | 0 |
 | 0x5110 | uint16 | heartbeat IN_BED-ben, perc (1..1440) | 30 |
@@ -41,6 +41,12 @@ Az „ágy” távolsága a radar zónaküszöbeivel áll be. A 2–5 m-es és 5
 | 0x5112 | uint8 | sample ablak, mp (1..60) | 3 |
 | 0x5113 | uint8 | extra megerősítő mérés OFF_BED előtt (0..5) | 1 |
 | 0x5115 | bool | csak radar: a radar jelenléte is indítja a csendidőt, PIR nélkül is működik | 1 |
+| 0x5116 | uint16 | AT+FTIME, ms (0 = alap) | 500 |
+| 0x5117 | uint16 | AT+STIME, ms (0 = alap) | 200 |
+| 0x5118 | uint16 | AT+HOLD, mp (0 = alap) | 10 |
+| 0x5119 | uint16 | AT+R1, cm (zóna 1 határa; 0 = nem küldi) | 0 |
+| 0x511A | uint8 | AT+ONTH (0 = alap) | 1 |
+| 0x511B | bool | AT+RESET a konfiguráció végén (a gyári fw nem küldi, nem ellenőrzött) | 0 |
 | 0x5114 | bool | diagnosztika: 0x0000 bit1 = PIR, bit2 = radar OUT élőben (nem mentődik) | 0 |
 
 Tasmota példák (a `0x1234` helyére az eszköz címe vagy neve kerül):
@@ -52,6 +58,8 @@ ZbSend {"Device":"0x1234","Write":{"0406/5109%10":1}}    # LED villog PIR-re (te
 ZbSend {"Device":"0x1234","Read":{"0406/0000":1}}
 ZbBind {"Device":"0x1234","Cluster":"0x0406"}
 ```
+
+A radar-paraméterek (0x5101–0x5106, 0x5116–0x511B, TRITH) írása után 3 mp-cel a firmware újraküldi a teljes AT-konfigurációt a radarnak (a soros vonalon, 17-es láb, látszik a válasz: OK vagy hiba).
 
 ## Build (Linux)
 

@@ -550,6 +550,12 @@ const zclAttrInfo_t dhum_attrTbl[] =
 #define ZCL_ATTRID_BED_CONFIRM			0x5113	// UINT8, extra checks (0..5)
 #define ZCL_ATTRID_BED_DEBUG			0x5114	// BOOLEAN, report PIR / radar OUT levels (not saved)
 #define ZCL_ATTRID_BED_RADAR_ONLY		0x5115	// BOOLEAN, radar presence also starts the quiet timer
+#define ZCL_ATTRID_RADAR_FTIME			0x5116	// UINT16, AT+FTIME ms
+#define ZCL_ATTRID_RADAR_STIME			0x5117	// UINT16, AT+STIME ms
+#define ZCL_ATTRID_RADAR_HOLD			0x5118	// UINT16, AT+HOLD s
+#define ZCL_ATTRID_RADAR_R1				0x5119	// UINT16, AT+R1 cm (0 = not sent)
+#define ZCL_ATTRID_RADAR_ONTH			0x511A	// UINT8, AT+ONTH
+#define ZCL_ATTRID_RADAR_RESET			0x511B	// BOOLEAN, AT+RESET at the end of the configuration
 #endif
 
 zcl_occupancyAttr_t zcl_occupAttr = {
@@ -583,6 +589,12 @@ zcl_occupancyAttr_t zcl_occupAttr = {
 	.bed_sample		= DEF_BED_SAMPLE_SEC,
 	.bed_confirm	= DEF_BED_CONFIRM,
 	.bed_radar_only	= DEF_BED_RADAR_ONLY,
+	.radar_ftime	= DEF_RADAR_FTIME,
+	.radar_stime	= DEF_RADAR_STIME,
+	.radar_hold		= DEF_BED_RADAR_HOLD_SEC,
+	.radar_r1		= DEF_RADAR_R1,
+	.radar_onth		= DEF_RADAR_ONTH,
+	.radar_reset	= DEF_RADAR_RESET,
 #endif
 };
 /* Attribute record list */
@@ -614,6 +626,12 @@ const zclAttrInfo_t occupancy_attrTbl[] = {
 	{ ZCL_ATTRID_BED_CONFIRM,          ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.bed_confirm},
 	{ ZCL_ATTRID_BED_DEBUG,            ZCL_DATA_TYPE_BOOLEAN, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.bed_debug},
 	{ ZCL_ATTRID_BED_RADAR_ONLY,       ZCL_DATA_TYPE_BOOLEAN, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.bed_radar_only},
+	{ ZCL_ATTRID_RADAR_FTIME,          ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.radar_ftime},
+	{ ZCL_ATTRID_RADAR_STIME,          ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.radar_stime},
+	{ ZCL_ATTRID_RADAR_HOLD,           ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.radar_hold},
+	{ ZCL_ATTRID_RADAR_R1,             ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.radar_r1},
+	{ ZCL_ATTRID_RADAR_ONTH,           ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.radar_onth},
+	{ ZCL_ATTRID_RADAR_RESET,          ZCL_DATA_TYPE_BOOLEAN, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.radar_reset},
 #endif
 	{ ZCL_ATTRID_GLOBAL_CLUSTER_REVISION, ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ,  (u8*)&zcl_attr_global_clusterRevision},
 };
@@ -853,10 +871,17 @@ void zcl_occupanceConfig_save(int init) {
 	occupancy_save.bed_sample = DEF_BED_SAMPLE_SEC;
 	occupancy_save.bed_confirm = DEF_BED_CONFIRM;
 	occupancy_save.bed_radar_only = DEF_BED_RADAR_ONLY;
+	occupancy_save.radar_ftime = DEF_RADAR_FTIME;
+	occupancy_save.radar_stime = DEF_RADAR_STIME;
+	occupancy_save.radar_hold = DEF_BED_RADAR_HOLD_SEC;
+	occupancy_save.radar_r1 = DEF_RADAR_R1;
+	occupancy_save.radar_onth = DEF_RADAR_ONTH;
+	occupancy_save.radar_reset = DEF_RADAR_RESET;
 #endif
 	if(nv_flashSingleItemSizeGet(NV_MODULE_APP, NV_ITEM_APP_PIR_CFG, &old_len) == NV_SUCC) {
 		if(old_len == sizeof(occupancy_save)
 #if USE_BED_LOGIC
+			|| old_len == __builtin_offsetof(zcl_occupancy_save_t, radar_ftime)
 			|| old_len == __builtin_offsetof(zcl_occupancy_save_t, bed_radar_only)
 			|| old_len == __builtin_offsetof(zcl_occupancy_save_t, bed_heartbeat)
 #endif
@@ -898,6 +923,12 @@ void zcl_occupanceConfig_save(int init) {
 		occupancy_save.bed_sample = DEF_BED_SAMPLE_SEC;
 		occupancy_save.bed_confirm = DEF_BED_CONFIRM;
 		occupancy_save.bed_radar_only = DEF_BED_RADAR_ONLY;
+		occupancy_save.radar_ftime = DEF_RADAR_FTIME;
+		occupancy_save.radar_stime = DEF_RADAR_STIME;
+		occupancy_save.radar_hold = DEF_BED_RADAR_HOLD_SEC;
+		occupancy_save.radar_r1 = DEF_RADAR_R1;
+		occupancy_save.radar_onth = DEF_RADAR_ONTH;
+		occupancy_save.radar_reset = DEF_RADAR_RESET;
 #endif
 	}
 	if(init) {
@@ -932,6 +963,12 @@ void zcl_occupanceConfig_save(int init) {
 		zcl_occupAttr.bed_sample = occupancy_save.bed_sample;
 		zcl_occupAttr.bed_confirm = occupancy_save.bed_confirm;
 		zcl_occupAttr.bed_radar_only = occupancy_save.bed_radar_only ? 1 : 0;
+		zcl_occupAttr.radar_ftime = occupancy_save.radar_ftime;
+		zcl_occupAttr.radar_stime = occupancy_save.radar_stime;
+		zcl_occupAttr.radar_hold = occupancy_save.radar_hold;
+		zcl_occupAttr.radar_r1 = occupancy_save.radar_r1;
+		zcl_occupAttr.radar_onth = occupancy_save.radar_onth;
+		zcl_occupAttr.radar_reset = occupancy_save.radar_reset ? 1 : 0;
 #endif
 	} else {
 #if USE_SENSOR_RC2417
@@ -950,6 +987,18 @@ void zcl_occupanceConfig_save(int init) {
 			|| occupancy_save.bed_sample != zcl_occupAttr.bed_sample
 			|| occupancy_save.bed_confirm != zcl_occupAttr.bed_confirm
 			|| occupancy_save.bed_radar_only != zcl_occupAttr.bed_radar_only);
+		if(zcl_occupAttr.radar_reset) zcl_occupAttr.radar_reset = 1;
+		int radar_changed = (occupancy_save.radar_ftime != zcl_occupAttr.radar_ftime
+			|| occupancy_save.radar_stime != zcl_occupAttr.radar_stime
+			|| occupancy_save.radar_hold != zcl_occupAttr.radar_hold
+			|| occupancy_save.radar_r1 != zcl_occupAttr.radar_r1
+			|| occupancy_save.radar_onth != zcl_occupAttr.radar_onth
+			|| occupancy_save.radar_reset != zcl_occupAttr.radar_reset
+			|| occupancy_save.zone1_m_thres != zcl_occupAttr.zone1_m_thres
+			|| occupancy_save.trith != zcl_occupAttr.trith);
+		if(radar_changed)
+			rc2417_cfg_changed();	// radar reconfigured after 3 s
+		bed_changed |= radar_changed;
 		if(zcl_occupAttr.bed_debug) zcl_occupAttr.bed_debug = 1;
 		if(zcl_occupAttr.bed_radar_only) zcl_occupAttr.bed_radar_only = 1;
 		bed_cfg_changed();	// cheap: heartbeat period, debug bits
@@ -1018,6 +1067,12 @@ void zcl_occupanceConfig_save(int init) {
 			occupancy_save.bed_sample = zcl_occupAttr.bed_sample;
 			occupancy_save.bed_confirm = zcl_occupAttr.bed_confirm;
 			occupancy_save.bed_radar_only = zcl_occupAttr.bed_radar_only;
+			occupancy_save.radar_ftime = zcl_occupAttr.radar_ftime;
+			occupancy_save.radar_stime = zcl_occupAttr.radar_stime;
+			occupancy_save.radar_hold = zcl_occupAttr.radar_hold;
+			occupancy_save.radar_r1 = zcl_occupAttr.radar_r1;
+			occupancy_save.radar_onth = zcl_occupAttr.radar_onth;
+			occupancy_save.radar_reset = zcl_occupAttr.radar_reset;
 #endif
 			ret = nv_flashWriteNew(1, NV_MODULE_APP, NV_ITEM_APP_PIR_CFG,
 					sizeof(occupancy_save), (u8*)&occupancy_save);

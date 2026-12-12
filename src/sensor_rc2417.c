@@ -183,25 +183,44 @@ static void cfg_build(void) {
 	/* RC2412FR (Tuya TS0601 _TZE200_juzago6i stock firmware, sniffed): "AT" probe, parameters, no
 	 * AT+RESET / AT+OUTTRI / AT+START: the radar tracks and drives OUT on its own. */
 	cfg_add("AT", RC2417_NO_VAL, 0);
+#if USE_BED_LOGIC
+	if(zcl_occupAttr.radar_r1)
+		cfg_add("AT+R1=", zcl_occupAttr.radar_r1, 0);
+#endif
 #endif
 #if USE_BED_LOGIC
 	/* Bed logic: OUT must fall soon after the bed is left, the PIR quiet time does the waiting */
-	cfg_add("AT+HOLD=", DEF_BED_RADAR_HOLD_SEC, 0);
+	cfg_add("AT+HOLD=", zcl_occupAttr.radar_hold ? zcl_occupAttr.radar_hold : DEF_BED_RADAR_HOLD_SEC, 0);
 #else
 	cfg_add("AT+HOLD=", zcl_occupAttr.delay ? zcl_occupAttr.delay : DEF_OCCUPANCY_DELAY, 0);
 #endif
+#if USE_BED_LOGIC	// 0 = zone 1 motion off
+	cfg_add("AT+MR1TH=", zcl_occupAttr.zone1_m_thres ? zcl_occupAttr.zone1_m_thres : 1000, 0);
+#else
 	cfg_add("AT+MR1TH=", 1000, 0);
+#endif
 	cfg_add("AT+MR2TH=", zcl_occupAttr.zone2_m_thres ? zcl_occupAttr.zone2_m_thres : DEF_RC2417_ZONE2_M_THRES, 0);
 	cfg_add("AT+MR3TH=", zcl_occupAttr.zone3_m_thres ? zcl_occupAttr.zone3_m_thres : DEF_RC2417_ZONE3_M_THRES, 0);
 	cfg_add("AT+R1TH=", zcl_occupAttr.zone1_s_thres ? zcl_occupAttr.zone1_s_thres : DEF_RC2417_ZONE1_S_THRES, 0);
 	cfg_add("AT+R2TH=", zcl_occupAttr.zone2_s_thres ? zcl_occupAttr.zone2_s_thres : DEF_RC2417_ZONE2_S_THRES, 0);
 	cfg_add("AT+R3TH=", zcl_occupAttr.zone3_s_thres ? zcl_occupAttr.zone3_s_thres : DEF_RC2417_ZONE3_S_THRES, 0);
 #if USE_RC2412_CMDS
+#if USE_BED_LOGIC
+	cfg_add("AT+FTIME=", zcl_occupAttr.radar_ftime ? zcl_occupAttr.radar_ftime : DEF_RADAR_FTIME, 0);
+	cfg_add("AT+STIME=", zcl_occupAttr.radar_stime ? zcl_occupAttr.radar_stime : DEF_RADAR_STIME, 0);
+#else
 	cfg_add("AT+FTIME=", 500, 0);	// values of the stock firmware
 	cfg_add("AT+STIME=", 200, 0);
+#endif
 	cfg_add("AT+TAGOUT=", 0, 0);	// no UART streaming
 	cfg_add("AT+TRITH=", zcl_occupAttr.trith ? zcl_occupAttr.trith : DEF_RC2417_TRITH, 0);
+#if USE_BED_LOGIC
+	cfg_add("AT+ONTH=", zcl_occupAttr.radar_onth ? zcl_occupAttr.radar_onth : DEF_RADAR_ONTH, 0);
+	if(zcl_occupAttr.radar_reset)
+		cfg_add("AT+RESET", RC2417_NO_VAL, 500);	// not in the stock firmware: optional
+#else
 	cfg_add("AT+ONTH=", 1, 0);
+#endif
 #else
 	cfg_add("AT+TAGOUT=", 0, 0);	// no UART streaming
 	cfg_add("AT+RESET", RC2417_NO_VAL, 500);

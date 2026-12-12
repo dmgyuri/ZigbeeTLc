@@ -42,7 +42,12 @@
 #define DEF_BED_SAMPLE_SEC		3	// seconds watching OUT
 #define DEF_BED_CONFIRM			1	// extra checks before IN_BED -> OFF_BED
 #define DEF_BED_RADAR_ONLY		1	// radar presence starts the quiet timer too: works without the PIR
-#define DEF_BED_RADAR_HOLD_SEC	10	// AT+HOLD: radar OUT falls 10 s after the last detection
+#define DEF_BED_RADAR_HOLD_SEC	10	// AT+HOLD: radar OUT falls 10 s after the last detection (0x5118)
+#define DEF_RADAR_FTIME			500	// AT+FTIME ms, stock value (0x5116)
+#define DEF_RADAR_STIME			200	// AT+STIME ms, stock value (0x5117)
+#define DEF_RADAR_R1			0	// AT+R1 cm, 0 = not sent: radar default (0x5119)
+#define DEF_RADAR_ONTH			1	// AT+ONTH, stock value (0x511A)
+#define DEF_RADAR_RESET			0	// AT+RESET at the end: off, not in the stock firmware (0x511B)
 #define DEF_MOTION_LED			0	// no LED blink on motion in the bedroom
 
 // Battery & RF Power

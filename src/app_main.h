@@ -208,6 +208,12 @@ typedef struct {
 	u8 bed_confirm;		// extra checks without presence before IN_BED -> OFF_BED
 	u8 bed_radar_only;	// 1: radar presence also starts the quiet timer (works without PIR)
 	u8 bed_debug;		// 1: report PIR and radar OUT levels too (not saved)
+	u16 radar_ftime;	// AT+FTIME (ms, radar period with presence)
+	u16 radar_stime;	// AT+STIME (ms, radar period without presence)
+	u16 radar_hold;		// AT+HOLD (s)
+	u16 radar_r1;		// AT+R1 (cm, end of zone 1), 0 = not sent
+	u8 radar_onth;		// AT+ONTH
+	u8 radar_reset;		// 1: AT+RESET at the end of the configuration (unverified command)		// 1: report PIR and radar OUT levels too (not saved)
 #endif
 } zcl_occupancyAttr_t;
 
@@ -235,6 +241,12 @@ typedef struct {
 	u8 bed_sample;
 	u8 bed_confirm;
 	u8 bed_radar_only;	// added later: keep order (NV fallback to older lengths)
+	u16 radar_ftime;	// added later
+	u16 radar_stime;
+	u16 radar_hold;
+	u16 radar_r1;
+	u8 radar_onth;
+	u8 radar_reset;
 #endif
 } zcl_occupancy_save_t;
 
