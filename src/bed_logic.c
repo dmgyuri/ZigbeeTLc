@@ -32,7 +32,7 @@
 #if USE_BED_LIGHT
 #include "battery.h"
 #include "sensor_lx.h"
-static void light_measure_send(void);
+static void light_measure_send(int force);
 static void light_arm(void);
 static u8 s_light_started;
 #ifndef ADC_BAT_VREF_MV
@@ -99,7 +99,7 @@ static void bed_set_state(u8 in_bed) {
 	occ_update();
 #if USE_BED_LIGHT
 	if(zcl_occupAttr.light_on_occ)
-		light_measure_send();
+		light_measure_send(1);	// goes out with the new bed state
 #endif
 #if USE_REMOTE_ONOFF
 	zcl_onOffAttr_t *pOnOff = zcl_onoffAttrGet();
@@ -364,7 +364,11 @@ static u16 light_zlx(u32 adc_bat, u32 adc_lx) {
 	return (u16)(ll + 1);	// ZCL: MeasuredValue = 10000*log10(lux) + 1
 }
 
-static void light_measure_send(void) {
+#define LIGHT_SEND_DELTA	414	// 10000*log10(1.1): send only on a light change above 10 %
+static u16 s_light_sent = 0xffff;	// last value sent, 0xffff = none yet
+
+/* Measure; send when forced (IN_BED change, button) or when the light changed by more than 10 % */
+static void light_measure_send(int force) {
 	gpio_set_func(GPIO_LIGHT_ADC, AS_GPIO);
 	gpio_set_output_en(GPIO_LIGHT_ADC, 0);
 	gpio_set_input_en(GPIO_LIGHT_ADC, 0);
@@ -378,12 +382,20 @@ static void light_measure_send(void) {
 		g_zcl_illuminanceAttrs.measuredVal = (u16)((mv + 5) / 10);	// debug: raw voltage * 100
 	else
 		g_zcl_illuminanceAttrs.measuredVal = light_zlx(adc_bat, adc_lx);
-	sws_printf("Light: %d mV, %d zlx\n", mv, g_zcl_illuminanceAttrs.measuredVal);
+	u16 v = g_zcl_illuminanceAttrs.measuredVal;
+	sws_printf("Light: %d mV, %d zlx\n", mv, v);
+	if(!force && !zcl_occupAttr.bed_debug && s_light_sent != 0xffff) {
+		u16 d = (v > s_light_sent) ? v - s_light_sent : s_light_sent - v;
+		if(d <= LIGHT_SEND_DELTA && (v == 0) == (s_light_sent == 0))
+			return;	// change within 10 %: no radio traffic
+	}
+	if(zb_isDeviceJoinedNwk() && !g_sensorAppCtx.linkDown)
+		s_light_sent = v;
 	bed_send_attr(ZCL_CLUSTER_MS_ILLUMINANCE_MEASUREMENT, ZCL_ATTRID_MEASURED_VALUE);
 }
 
 static s32 light_timer_cb(void *arg) {
-	light_measure_send();
+	light_measure_send(0);
 	return 0;	// same period
 }
 
@@ -401,7 +413,7 @@ void bed_button_report(void) {
 	if(!zb_isDeviceJoinedNwk() || g_sensorAppCtx.linkDown)
 		return;
 #if USE_BED_LIGHT
-	light_measure_send();	// handy for testing
+	light_measure_send(1);	// button: always sent
 #endif
 	for(int i = 0; i < ZCL_REPORTING_TABLE_NUM; i++) {
 		reportCfgInfo_t *e = &reportingTab.reportCfgInfo[i];

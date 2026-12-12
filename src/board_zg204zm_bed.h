@@ -133,7 +133,7 @@
 #define ZCL_ILLUMINANCE_MEASUREMENT_SUPPORT	1
 #define GPIO_LIGHT_ADC		GPIO_PB6
 #define SHL_ADC_LIGHT		B6P
-#define DEF_LIGHT_INTERVAL	10	// s (0x511C), test value; 1200 = 20 min later
+#define DEF_LIGHT_INTERVAL	600	// s (0x511C): measure every 10 min, sent only on a change > 10 %
 #define DEF_LIGHT_ON_OCC	1	// 0x511D
 
 // VBAT

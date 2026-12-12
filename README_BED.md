@@ -29,7 +29,7 @@ Az „ágy” távolsága a radar zónaküszöbeivel áll be. A 2–5 m-es és 5
 
 ## Fényérzékelő (teszt)
 
-A 16-os láb (PB6) feszültségét méri az elemfeszültséghez képest (sötétben a láb = elemfeszültség), és luxra számolva küldi az Illuminance cluster (0x0400) MeasuredValue attribútumaként (ZCL: 10000·log10(lux)+1, 0 = 1 lux alatt). Kalibráció (3,20 V elem): 2 lux = 0,15 V, 13 lux = 0,07 V, 77 lux = 0,03 V; közöttük log-log interpoláció, kívül a szélső meredekséggel. Diagnosztika (0x5114 = 1) alatt a nyers feszültség × 100 megy ki helyette. Küldés: 0x511C másodpercenként, IN_BED változáskor (0x511D) és gombnyomáskor. Tasmota-beállítás nem kell hozzá.
+A 16-os láb (PB6) feszültségét méri az elemfeszültséghez képest (sötétben a láb = elemfeszültség), és luxra számolva küldi az Illuminance cluster (0x0400) MeasuredValue attribútumaként (ZCL: 10000·log10(lux)+1, 0 = 1 lux alatt). Kalibráció (3,20 V elem): 2 lux = 0,15 V, 13 lux = 0,07 V, 77 lux = 0,03 V; közöttük log-log interpoláció, kívül a szélső meredekséggel. Diagnosztika (0x5114 = 1) alatt a nyers feszültség × 100 megy ki helyette. Mérés 0x511C másodpercenként (alap 10 perc), küldés csak ha a fény több mint 10 %-kal eltér az utoljára küldött értéktől; IN_BED változáskor (0x511D) és gombnyomáskor mindig mér és küld. Diagnosztikában minden mérés kimegy. Tasmota-beállítás nem kell hozzá.
 
 ## Gomb és párosítás
 
@@ -57,8 +57,8 @@ A 16-os láb (PB6) feszültségét méri az elemfeszültséghez képest (sötét
 | 0x5119 | uint16 | AT+R1, cm (zóna 1 határa; 0 = nem küldi) | 0 |
 | 0x511A | uint8 | AT+ONTH (0 = alap) | 1 |
 | 0x511B | bool | AT+RESET a konfiguráció végén (a gyári fw nem küldi, nem ellenőrzött) | 0 |
-| 0x511C | uint16 | fényérzékelő (16-os láb, PB6) mérés és küldés periódusa, mp (0 = ki, min. 5) | 10 (teszt) |
-| 0x511D | bool | fényérték küldése IN_BED/OFF_BED változáskor is | 1 |
+| 0x511C | uint16 | fényérzékelő (16-os láb, PB6) mérési periódusa, mp (0 = ki, min. 5); küldés csak 10 %-nál nagyobb változásnál | 600 |
+| 0x511D | bool | mérés és küldés IN_BED/OFF_BED változáskor is (a változástól függetlenül) | 1 |
 | 0x5114 | bool | diagnosztika: 0x0000 bit1 = PIR, bit2 = radar OUT élőben (nem mentődik) | 0 |
 
 Tasmota példák (a `0x1234` helyére az eszköz címe vagy neve kerül):
