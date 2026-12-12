@@ -6,7 +6,7 @@
  */
 
 #include "tl_common.h"
-#if USE_SENSOR_LX
+#if USE_SENSOR_LX || USE_BED_LIGHT
 
 extern u64 mul32x32_64(u32 a, u32 b); // hard function (in div_mod.S)
 

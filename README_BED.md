@@ -29,7 +29,7 @@ Az „ágy” távolsága a radar zónaküszöbeivel áll be. A 2–5 m-es és 5
 
 ## Fényérzékelő (teszt)
 
-A 16-os láb (PB6) feszültségét méri, és az Illuminance cluster (0x0400) MeasuredValue attribútumaként küldi: érték = feszültség × 100 (mV / 10), pl. 1,23 V → 123. Küldés: 0x511C másodpercenként, IN_BED változáskor (0x511D) és gombnyomáskor. Tasmota-beállítás nem kell hozzá. Ez nyers feszültség, nem lux.
+A 16-os láb (PB6) feszültségét méri az elemfeszültséghez képest (sötétben a láb = elemfeszültség), és luxra számolva küldi az Illuminance cluster (0x0400) MeasuredValue attribútumaként (ZCL: 10000·log10(lux)+1, 0 = 1 lux alatt). Kalibráció (3,20 V elem): 2 lux = 0,15 V, 13 lux = 0,07 V, 77 lux = 0,03 V; közöttük log-log interpoláció, kívül a szélső meredekséggel. Diagnosztika (0x5114 = 1) alatt a nyers feszültség × 100 megy ki helyette. Küldés: 0x511C másodpercenként, IN_BED változáskor (0x511D) és gombnyomáskor. Tasmota-beállítás nem kell hozzá.
 
 ## Gomb és párosítás
 

@@ -35,6 +35,9 @@
 static void light_measure_send(void);
 static void light_arm(void);
 static u8 s_light_started;
+#ifndef ADC_BAT_VREF_MV
+#define ADC_BAT_VREF_MV		1175	// as in adc_drv.c
+#endif
 #endif
 
 enum {
@@ -328,15 +331,54 @@ static void bed_send_attr(u16 cluster, u16 attr) {
  */
 static ev_timer_event_t *s_light_timer;
 
+/* Light sensor = resistor from Vbat to PB6, photo element from PB6 to GND (dark: PB6 = Vbat).
+ * r = U / (Ubat - U) is proportional to the photo element's resistance, and log(lux) is
+ * close to linear in log(r). Calibration by the user (2026-12-12, Ubat 3.20 V):
+ * 2 lux = 0.15 V, 13 lux = 0.07 V, 77 lux = 0.03 V.
+ * Table: 10000*log10(r*1e6) -> 10000*log10(lux), descending r; linear in between,
+ * end slopes outside. */
+static const s32 light_cal[][2] = {
+	{ 46918,  3010 },	//  2 lux
+	{ 43496, 11139 },	// 13 lux
+	{ 39761, 18865 },	// 77 lux
+};
+#define LIGHT_CAL_N	(sizeof(light_cal) / sizeof(light_cal[0]))
+
+static u16 light_zlx(u32 adc_bat, u32 adc_lx) {
+	if(adc_lx >= adc_bat || adc_bat - adc_lx < (adc_bat >> 6))
+		return 0;	// dark (photo element blocks): too low to be measured
+	u32 r = (u32)(((u64)adc_lx * 1000000) / (adc_bat - adc_lx));
+	if(r < 1)
+		r = 1;
+	s32 lr = calk_10000_log10(r);
+	int i = 0;
+	while(i < (int)LIGHT_CAL_N - 2 && lr < light_cal[i + 1][0])
+		i++;
+	s32 x0 = light_cal[i][0], y0 = light_cal[i][1];
+	s32 x1 = light_cal[i + 1][0], y1 = light_cal[i + 1][1];
+	s32 ll = y0 + (lr - x0) * (y1 - y0) / (x1 - x0);	// 10000*log10(lux)
+	if(ll < 0)
+		return 0;	// below 1 lux
+	if(ll > 0xfffd)
+		ll = 0xfffd;
+	return (u16)(ll + 1);	// ZCL: MeasuredValue = 10000*log10(lux) + 1
+}
+
 static void light_measure_send(void) {
 	gpio_set_func(GPIO_LIGHT_ADC, AS_GPIO);
 	gpio_set_output_en(GPIO_LIGHT_ADC, 0);
 	gpio_set_input_en(GPIO_LIGHT_ADC, 0);
 	gpio_setup_up_down_resistor(GPIO_LIGHT_ADC, PM_PIN_UP_DOWN_FLOAT);
+	battery_detect(0);
+	u32 adc_bat = adc_average;	// same scale as adc_lx
 	adc_channel_init(SHL_ADC_LIGHT);
-	u32 mv = get_adc_mv(0);
-	g_zcl_illuminanceAttrs.measuredVal = (u16)((mv + 5) / 10);
-	sws_printf("Light: %d mV\n", mv);
+	u32 adc_lx = get_adc_mv(1);
+	u32 mv = (adc_lx * ADC_BAT_VREF_MV) >> 12;
+	if(zcl_occupAttr.bed_debug)
+		g_zcl_illuminanceAttrs.measuredVal = (u16)((mv + 5) / 10);	// debug: raw voltage * 100
+	else
+		g_zcl_illuminanceAttrs.measuredVal = light_zlx(adc_bat, adc_lx);
+	sws_printf("Light: %d mV, %d zlx\n", mv, g_zcl_illuminanceAttrs.measuredVal);
 	bed_send_attr(ZCL_CLUSTER_MS_ILLUMINANCE_MEASUREMENT, ZCL_ATTRID_MEASURED_VALUE);
 }
 
