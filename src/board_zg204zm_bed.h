@@ -16,7 +16,7 @@
    pin 3  GPIO_PA0 - Radar OUT ("O", presence, active HIGH)
    pin 5  GPIO_PA7 - SWS (debug / flash)
    pin 6  GPIO_PB1 - Radar UART TX (MCU TX -> radar R, 115200 8N1)
-   pin 16 GPIO_PB6 - Illuminance sensor (ADC), not used yet: its power switch is unknown
+   pin 16 GPIO_PB6 - Illuminance sensor (ADC), raw voltage test (USE_BED_LIGHT)
    pin 17 GPIO_PB7 - Radar UART RX (MCU RX <- radar T)
    pin 21 GPIO_PC1 - PIR motion input (Active HIGH)
    pin 23 GPIO_PC3 - KEY / Button (Active LOW)
@@ -126,9 +126,15 @@
 #define PB7_INPUT_ENABLE	1
 #define PULL_WAKEUP_SRC_PB7	PM_PIN_PULLUP_10K
 
-// Illuminance sensor on PB6: not used yet (power switch unknown)
+// Illuminance sensor on PB6 (pin 16): raw ADC test, no power switch known (always powered)
 #define USE_SENSOR_LX		0
 #define init_sensor()
+#define USE_BED_LIGHT		1	// bed_logic: Illuminance cluster 0x0400 measuredValue = PB6 voltage in mV / 10
+#define ZCL_ILLUMINANCE_MEASUREMENT_SUPPORT	1
+#define GPIO_LIGHT_ADC		GPIO_PB6
+#define SHL_ADC_LIGHT		B6P
+#define DEF_LIGHT_INTERVAL	10	// s (0x511C), test value; 1200 = 20 min later
+#define DEF_LIGHT_ON_OCC	1	// 0x511D
 
 // VBAT
 #define SHL_ADC_VBAT		C5P // see in adc.h ADC_InputPchTypeDef

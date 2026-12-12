@@ -27,6 +27,10 @@ Tasmotában kapcsold ki a 90 mp-es automatikus occupancy-nullázást: `ZbOccupan
 
 Az „ágy” távolsága a radar zónaküszöbeivel áll be. A 2–5 m-es és 5–10 m-es zóna alapból 99 (legkevésbé érzékeny).
 
+## Fényérzékelő (teszt)
+
+A 16-os láb (PB6) feszültségét méri, és az Illuminance cluster (0x0400) MeasuredValue attribútumaként küldi: érték = feszültség × 100 (mV / 10), pl. 1,23 V → 123. Küldés: 0x511C másodpercenként, IN_BED változáskor (0x511D) és gombnyomáskor. Tasmota-beállítás nem kell hozzá. Ez nyers feszültség, nem lux.
+
 ## Gomb és párosítás
 
 - Rövid gombnyomás: az Occupancy (0x0406/0x0000) mindig elmegy, Tasmota-beállítás nélkül is (ha nincs bind, a koordinátornak), az akkumulátor-adatokkal együtt.
@@ -53,6 +57,8 @@ Az „ágy” távolsága a radar zónaküszöbeivel áll be. A 2–5 m-es és 5
 | 0x5119 | uint16 | AT+R1, cm (zóna 1 határa; 0 = nem küldi) | 0 |
 | 0x511A | uint8 | AT+ONTH (0 = alap) | 1 |
 | 0x511B | bool | AT+RESET a konfiguráció végén (a gyári fw nem küldi, nem ellenőrzött) | 0 |
+| 0x511C | uint16 | fényérzékelő (16-os láb, PB6) mérés és küldés periódusa, mp (0 = ki, min. 5) | 10 (teszt) |
+| 0x511D | bool | fényérték küldése IN_BED/OFF_BED változáskor is | 1 |
 | 0x5114 | bool | diagnosztika: 0x0000 bit1 = PIR, bit2 = radar OUT élőben (nem mentődik) | 0 |
 
 Tasmota példák (a `0x1234` helyére az eszköz címe vagy neve kerül):

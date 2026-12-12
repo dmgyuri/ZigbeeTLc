@@ -638,7 +638,7 @@ void user_app_init(void)
 		(u8 *)&reportableChange);
 #endif
 #endif
-#ifdef ZCL_ILLUMINANCE_MEASUREMENT
+#if defined(ZCL_ILLUMINANCE_MEASUREMENT) && !USE_BED_LIGHT
         reportableChange = 10;
 		bdb_defaultReportingCfg(
 			SENSOR_DEVICE_ENDPOINT,

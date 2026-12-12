@@ -67,7 +67,9 @@ extern zcl_illuminanceAttr_t g_zcl_illuminanceAttrs;
 u16 calk_10000_log10(u32 x);
 u32 pow10_fixed(u16 x);
 
+#ifndef init_sensor	// a board without a sensor init defines it empty
 void init_sensor(void);
+#endif
 
 int read_illumi_sensor(void);
 

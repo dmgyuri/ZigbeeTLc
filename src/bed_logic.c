@@ -29,6 +29,13 @@
 #include "sensor_rc2417.h"
 #include "app_ui.h"
 #include "bed_logic.h"
+#if USE_BED_LIGHT
+#include "battery.h"
+#include "sensor_lx.h"
+static void light_measure_send(void);
+static void light_arm(void);
+static u8 s_light_started;
+#endif
 
 enum {
 	MEAS_IDLE = 0,
@@ -87,6 +94,10 @@ static void bed_set_state(u8 in_bed) {
 		return;	// no change: no radio traffic
 	s_in_bed = in_bed;
 	occ_update();
+#if USE_BED_LIGHT
+	if(zcl_occupAttr.light_on_occ)
+		light_measure_send();
+#endif
 #if USE_REMOTE_ONOFF
 	zcl_onOffAttr_t *pOnOff = zcl_onoffAttrGet();
 	if(in_bed) {
@@ -228,6 +239,12 @@ static void pir_activity(u8 rising) {
  * @brief	Task PIR / bed logic, called from the main loop
  */
 void task_pir(void) {
+#if USE_BED_LIGHT
+	if(!s_light_started) {
+		s_light_started = 1;
+		light_arm();
+	}
+#endif
 	u8 pir_on = gpio_read(GPIO_PIR) ? PIR_ON : !PIR_ON;
 	if(pir_on != s_last_pir) {
 		if(s_last_pir != 0xff || pir_on)
@@ -277,28 +294,23 @@ void task_pir(void) {
 void bed_cfg_changed(void) {
 	if(s_hb_timer)
 		hb_arm();
+#if USE_BED_LIGHT
+	light_arm();	// new period
+#endif
 	occ_update();	// debug bits on/off
 }
 
-/* Button press: report occupancy. app_set_thb_report() covers only reporting entries with
- * minInterval > 0 (minInterval 0 = on change only), and a freshly paired device may have none:
- * send it here then, to the binding if there is one, else to the coordinator. */
-void bed_button_report(void) {
+/* Send one attribute of endpoint 1 now: to the binding if there is one, else to the coordinator */
+static void bed_send_attr(u16 cluster, u16 attr) {
 	if(!zb_isDeviceJoinedNwk() || g_sensorAppCtx.linkDown)
 		return;
-	for(int i = 0; i < ZCL_REPORTING_TABLE_NUM; i++) {
-		reportCfgInfo_t *e = &reportingTab.reportCfgInfo[i];
-		if(e->used && e->clusterID == ZCL_CLUSTER_MS_OCCUPANCY_SENSING && e->attrID == ZCL_ATTRID_OCCUPANCY
-			&& e->endPoint == SENSOR_DEVICE_ENDPOINT && e->minInterval != 0 && e->maxInterval != 0xFFFF)
-			return;	// app_set_thb_report() sends it
-	}
-	zclAttrInfo_t *a = zcl_findAttribute(SENSOR_DEVICE_ENDPOINT, ZCL_CLUSTER_MS_OCCUPANCY_SENSING, ZCL_ATTRID_OCCUPANCY);
+	zclAttrInfo_t *a = zcl_findAttribute(SENSOR_DEVICE_ENDPOINT, cluster, attr);
 	if(!a)
 		return;
 	epInfo_t dst;
 	TL_SETSTRUCTCONTENT(dst, 0);
 	dst.profileId = HA_PROFILE_ID;
-	if(zb_bindingTblSearched(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, SENSOR_DEVICE_ENDPOINT)) {
+	if(zb_bindingTblSearched(cluster, SENSOR_DEVICE_ENDPOINT)) {
 		dst.dstAddrMode = APS_DSTADDR_EP_NOTPRESETNT;
 	} else {
 		dst.dstAddrMode = APS_SHORT_DSTADDR_WITHEP;
@@ -306,7 +318,56 @@ void bed_button_report(void) {
 		dst.dstEp = 1;
 	}
 	zcl_sendReportCmd(SENSOR_DEVICE_ENDPOINT, &dst, TRUE, ZCL_FRAME_SERVER_CLIENT_DIR,
-		ZCL_CLUSTER_MS_OCCUPANCY_SENSING, a->id, a->type, a->data);
+		cluster, a->id, a->type, a->data);
+}
+
+#if USE_BED_LIGHT
+/*******************************************************************
+ * Light sensor test (PB6): measuredValue of cluster 0x0400 = voltage in mV / 10
+ * (voltage * 100), sent every 'light_interval' s and on IN_BED changes.
+ */
+static ev_timer_event_t *s_light_timer;
+
+static void light_measure_send(void) {
+	gpio_set_func(GPIO_LIGHT_ADC, AS_GPIO);
+	gpio_set_output_en(GPIO_LIGHT_ADC, 0);
+	gpio_set_input_en(GPIO_LIGHT_ADC, 0);
+	gpio_setup_up_down_resistor(GPIO_LIGHT_ADC, PM_PIN_UP_DOWN_FLOAT);
+	adc_channel_init(SHL_ADC_LIGHT);
+	u32 mv = get_adc_mv(0);
+	g_zcl_illuminanceAttrs.measuredVal = (u16)((mv + 5) / 10);
+	sws_printf("Light: %d mV\n", mv);
+	bed_send_attr(ZCL_CLUSTER_MS_ILLUMINANCE_MEASUREMENT, ZCL_ATTRID_MEASURED_VALUE);
+}
+
+static s32 light_timer_cb(void *arg) {
+	light_measure_send();
+	return 0;	// same period
+}
+
+static void light_arm(void) {
+	timer_cancel(&s_light_timer);
+	if(zcl_occupAttr.light_interval)
+		s_light_timer = TL_ZB_TIMER_SCHEDULE(light_timer_cb, NULL, (u32)zcl_occupAttr.light_interval * 1000);
+}
+#endif
+
+/* Button press: report occupancy. app_set_thb_report() covers only reporting entries with
+ * minInterval > 0 (minInterval 0 = on change only), and a freshly paired device may have none:
+ * send it here then, to the binding if there is one, else to the coordinator. */
+void bed_button_report(void) {
+	if(!zb_isDeviceJoinedNwk() || g_sensorAppCtx.linkDown)
+		return;
+#if USE_BED_LIGHT
+	light_measure_send();	// handy for testing
+#endif
+	for(int i = 0; i < ZCL_REPORTING_TABLE_NUM; i++) {
+		reportCfgInfo_t *e = &reportingTab.reportCfgInfo[i];
+		if(e->used && e->clusterID == ZCL_CLUSTER_MS_OCCUPANCY_SENSING && e->attrID == ZCL_ATTRID_OCCUPANCY
+			&& e->endPoint == SENSOR_DEVICE_ENDPOINT && e->minInterval != 0 && e->maxInterval != 0xFFFF)
+			return;	// app_set_thb_report() sends it
+	}
+	bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, ZCL_ATTRID_OCCUPANCY);
 }
 
 #endif // USE_BED_LOGIC

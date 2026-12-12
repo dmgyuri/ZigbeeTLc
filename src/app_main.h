@@ -213,7 +213,9 @@ typedef struct {
 	u16 radar_hold;		// AT+HOLD (s)
 	u16 radar_r1;		// AT+R1 (cm, end of zone 1), 0 = not sent
 	u8 radar_onth;		// AT+ONTH
-	u8 radar_reset;		// 1: AT+RESET at the end of the configuration (unverified command)		// 1: report PIR and radar OUT levels too (not saved)
+	u8 radar_reset;		// 1: AT+RESET at the end of the configuration (unverified command)
+	u16 light_interval;	// s: light sensor (PB6) measure + send period, 0 = off
+	u8 light_on_occ;	// 1: also measure + send the light value when IN_BED changes
 #endif
 } zcl_occupancyAttr_t;
 
@@ -247,6 +249,8 @@ typedef struct {
 	u16 radar_r1;
 	u8 radar_onth;
 	u8 radar_reset;
+	u16 light_interval;	// added later
+	u8 light_on_occ;
 #endif
 } zcl_occupancy_save_t;
 
