@@ -69,7 +69,7 @@
 
 // LED
 #define USE_BLINK_LED		1
-#define PAIRING_WINDOW_SEC	30	// after a factory reset: LED blinks, no sleep until joined or 30 s
+#define PAIRING_WINDOW_SEC	40	// after a factory reset: LED blinks, no sleep, joining until joined or 40 s; then no joining until a button press
 #define LED_ON				0
 #define LED_OFF				1
 #define GPIO_LED			GPIO_PD3

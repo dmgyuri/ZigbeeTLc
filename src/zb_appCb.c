@@ -95,6 +95,9 @@ static void app_pairingStop(void) {
 static s32 app_pairingTimeoutCb(void *arg) {
 	timerPairEvt = NULL;
 	app_pairingStop();
+	// window over without a join: stop steering until the next button press
+	if(!zb_isDeviceJoinedNwk() && g_sensorAppCtx.timerSteerEvt)
+		TL_ZB_TIMER_CANCEL(&g_sensorAppCtx.timerSteerEvt);
 	return -1;
 }
 
@@ -105,6 +108,19 @@ static void app_pairingStart(void) {
 	if(timerPairEvt)
 		TL_ZB_TIMER_CANCEL(&timerPairEvt);
 	timerPairEvt = TL_ZB_TIMER_SCHEDULE(app_pairingTimeoutCb, NULL, PAIRING_WINDOW_SEC * 1000);
+}
+
+s32 sensorDevice_bdbNetworkSteerStart(void *arg);
+
+/* Short press on a device that is not paired: new pairing window */
+void app_pairingRestart(void) {
+	if(app_pairing)
+		return;
+	g_sensorAppCtx.rejoin_cnt = 0;
+	if(g_sensorAppCtx.timerSteerEvt)
+		TL_ZB_TIMER_CANCEL(&g_sensorAppCtx.timerSteerEvt);
+	g_sensorAppCtx.timerSteerEvt = TL_ZB_TIMER_SCHEDULE(sensorDevice_bdbNetworkSteerStart, NULL, 100);
+	app_pairingStart();
 }
 #endif
 
@@ -151,6 +167,8 @@ inline void sensorDevice_rejoin_faillure_timer_set(void) {
 #ifdef PAIRING_WINDOW_SEC
 	if(app_pairing)
 		period = 3000;	// pairing window: try again soon
+	else if(zb_isDeviceFactoryNew())
+		return;	// window over: no more steering until the next button press
 #endif
 	g_sensorAppCtx.timerSteerEvt = TL_ZB_TIMER_SCHEDULE(sensorDevice_bdbNetworkSteerStart, NULL, period);
 }
@@ -417,7 +435,11 @@ void zb_bdbCommissioningCb(u8 status, void *arg){
 				app_pairingStop();
 #endif
 #if USE_BLINK_LED
+#ifdef PAIRING_WINDOW_SEC
+			light_blink_start(2, 500, 500);	// joined: 2 slow blinks
+#else
 			light_blink_start(10, 500, 500);
+#endif
 #endif
 			//zb_setPollRate(POLL_RATE * 3);
 			set_PollRate();

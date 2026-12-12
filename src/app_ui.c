@@ -233,6 +233,12 @@ void task_keys(void) {
 			} else if(!zb_isDeviceFactoryNew()) {
 				app_rejoinNow();
 			}
+#ifdef PAIRING_WINDOW_SEC
+			else {
+				extern void app_pairingRestart(void);
+				app_pairingRestart();	// not paired: new pairing window
+			}
+#endif
 #endif
 #if USE_BLE
 			if(blt_state == BLS_LINK_STATE_ADV) {
