@@ -347,10 +347,10 @@ static const s32 light_cal[][2] = {
 static u16 light_zlx(u32 adc_bat, u32 adc_lx) {
 	if(adc_lx >= adc_bat || adc_bat - adc_lx < (adc_bat >> 6))
 		return 0;	// dark (photo element blocks): too low to be measured
-	u32 r = (u32)(((u64)adc_lx * 1000000) / (adc_bat - adc_lx));
+	u32 r = (adc_lx * 100000) / (adc_bat - adc_lx);	// r * 1e5 (adc values < 32768: no overflow)
 	if(r < 1)
 		r = 1;
-	s32 lr = calk_10000_log10(r);
+	s32 lr = (s32)calk_10000_log10(r) + 10000;	// 10000*log10(r * 1e6)
 	int i = 0;
 	while(i < (int)LIGHT_CAL_N - 2 && lr < light_cal[i + 1][0])
 		i++;
