@@ -31,6 +31,10 @@ Az „ágy” távolsága a radar zónaküszöbeivel áll be. A 2–5 m-es és 5
 
 A 16-os láb (PB6) feszültségét méri az elemfeszültséghez képest (sötétben a láb = elemfeszültség), és luxra számolva küldi az Illuminance cluster (0x0400) MeasuredValue attribútumaként (ZCL: 10000·log10(lux)+1, 0 = 1 lux alatt). Kalibráció (3,20 V elem): 2 lux = 0,15 V, 13 lux = 0,07 V, 77 lux = 0,03 V; közöttük log-log interpoláció, kívül a szélső meredekséggel. Diagnosztika (0x5114 = 1) alatt a nyers feszültség × 100 megy ki helyette. Mérés 0x511C másodpercenként (alap 10 perc), küldés csak ha a fény több mint 10 %-kal eltér az utoljára küldött értéktől; IN_BED változáskor (0x511D) és gombnyomáskor mindig mér és küld. Diagnosztikában minden mérés kimegy. Tasmota-beállítás nem kell hozzá.
 
+## On/Off (Tasmota "Power")
+
+Az On/Off cluster (0x0006) állapota = IN_BED (ON = ágyban, OFF = nincs ágyban), így a Tasmota főoldalán látszik az utolsó állapot. Állapotváltáskor és gombnyomáskor megy ki, Tasmota-beállítás nélkül. A Tasmotából küldött On/Off parancs nem állít semmit: a szenzor a valódi állapotot küldi vissza.
+
 ## Gomb és párosítás
 
 - Rövid gombnyomás: az Occupancy (0x0406/0x0000) mindig elmegy, Tasmota-beállítás nélkül is (ha nincs bind, a koordinátornak), az akkumulátor-adatokkal együtt.

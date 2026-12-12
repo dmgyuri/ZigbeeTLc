@@ -14,7 +14,8 @@
 
 void task_pir(void);			// main loop: PIR edges, measurement phases (replaces sensor_pir.c)
 void bed_cfg_changed(void);		// a bed setting was written
-void bed_button_report(void);	// button press: send the occupancy attribute, also without a reporting setup
+void bed_button_report(void);
+void bed_onoff_cmd(void);		// On/Off command received: answer with the bed state	// button press: send the occupancy attribute, also without a reporting setup
 
 #endif // USE_BED_LOGIC
 #endif // _BED_LOGIC_H_

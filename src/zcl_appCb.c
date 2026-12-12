@@ -5,6 +5,9 @@
 #include "zcl_include.h"
 #include "zcl_thermostat_ui_cfg.h"
 #include "app_main.h"
+#if USE_BED_LOGIC
+#include "bed_logic.h"
+#endif
 #include "app_ui.h"
 #include "reporting.h"
 #ifdef ZCL_ON_OFF
@@ -1069,6 +1072,10 @@ void remoteCmdOnOff(u8 srcEp, u8 cmd) {
  */
 void cmdOnOff_set(bool status) {
 	sws_printf("cmdOnOff_set(%d)\n", status);
+#if USE_BED_LOGIC
+	bed_onoff_cmd();	// On/Off = IN_BED here, not a setting
+	return;
+#endif
 	zcl_onOffAttr_t *pOnOff = zcl_onoffAttrGet();
 	if(pOnOff->onOff != status) {
 		pOnOff->onOff = status;

@@ -34,7 +34,6 @@
 #include "sensor_lx.h"
 static void light_measure_send(int force);
 static void light_arm(void);
-static u8 s_light_started;
 #ifndef ADC_BAT_VREF_MV
 #define ADC_BAT_VREF_MV		1175	// as in adc_drv.c
 #endif
@@ -92,6 +91,45 @@ static void occ_update(void) {
 	}
 }
 
+static void bed_send_attr(u16 cluster, u16 attr);
+
+/* Reporting entry for this attribute: with on_change it counts when it reports changes,
+ * else only when a button press makes it report (minInterval > 0, see app_set_thb_report) */
+static int has_report(u16 cluster, u16 attr, int on_change) {
+	for(int i = 0; i < ZCL_REPORTING_TABLE_NUM; i++) {
+		reportCfgInfo_t *e = &reportingTab.reportCfgInfo[i];
+		if(e->used && e->clusterID == cluster && e->attrID == attr
+			&& e->endPoint == SENSOR_DEVICE_ENDPOINT && e->maxInterval != 0xFFFF
+			&& (on_change || e->minInterval != 0))
+			return 1;
+	}
+	return 0;
+}
+
+#ifdef ZCL_ON_OFF
+/* On/Off attribute = IN_BED, so Tasmota's main page shows the last bed state as Power ON/OFF.
+ * The remote On/Off commands of upstream are not used in the bed build. */
+static void onoff_update(int button) {
+	u8 v = s_in_bed ? ZCL_ONOFF_STATUS_ON : ZCL_ONOFF_STATUS_OFF;
+	int changed = (g_zcl_onOffAttrs.onOff != v);
+	g_zcl_onOffAttrs.onOff = v;
+	if(button ? !has_report(ZCL_CLUSTER_GEN_ON_OFF, ZCL_ATTRID_ONOFF, 0)
+		: (changed && !has_report(ZCL_CLUSTER_GEN_ON_OFF, ZCL_ATTRID_ONOFF, 1)))
+		bed_send_attr(ZCL_CLUSTER_GEN_ON_OFF, ZCL_ATTRID_ONOFF);
+	if(changed)
+		g_sensorAppCtx.reportFlg = FLG_CHECK_REPORT;	// a reporting entry, if any, sends it
+}
+
+/* On/Off/Toggle command from the coordinator (e.g. Tasmota's button): not a setting
+ * in the bed build, answer with the real state */
+void bed_onoff_cmd(void) {
+	g_zcl_onOffAttrs.onOff = 0xff;	// force a send
+	onoff_update(0);
+}
+#else
+#define onoff_update(b)
+#endif
+
 static void bed_set_state(u8 in_bed) {
 	if(s_in_bed == in_bed)
 		return;	// no change: no radio traffic
@@ -101,16 +139,7 @@ static void bed_set_state(u8 in_bed) {
 	if(zcl_occupAttr.light_on_occ)
 		light_measure_send(1);	// goes out with the new bed state
 #endif
-#if USE_REMOTE_ONOFF
-	zcl_onOffAttr_t *pOnOff = zcl_onoffAttrGet();
-	if(in_bed) {
-		if(pOnOff->onOff)
-			remoteCmdOnOff(SENSOR_DEVICE_ENDPOINT, ZCL_CMD_ONOFF_ON);
-	} else {
-		if(pOnOff->onOff && pOnOff->remoteOnOff)
-			remoteCmdOnOff(SENSOR_DEVICE_ENDPOINT, ZCL_CMD_ONOFF_OFF);
-	}
-#endif
+	onoff_update(0);	// On/Off attribute (Tasmota "Power") follows IN_BED
 }
 
 /*******************************************************************
@@ -242,12 +271,14 @@ static void pir_activity(u8 rising) {
  * @brief	Task PIR / bed logic, called from the main loop
  */
 void task_pir(void) {
-#if USE_BED_LIGHT
-	if(!s_light_started) {
-		s_light_started = 1;
-		light_arm();
-	}
+	if(s_last_pir == 0xff) {	// first call
+#ifdef ZCL_ON_OFF
+		g_zcl_onOffAttrs.onOff = ZCL_ONOFF_STATUS_OFF;	// not the NV value: follows IN_BED
 #endif
+#if USE_BED_LIGHT
+		light_arm();
+#endif
+	}
 	u8 pir_on = gpio_read(GPIO_PIR) ? PIR_ON : !PIR_ON;
 	if(pir_on != s_last_pir) {
 		if(s_last_pir != 0xff || pir_on)
@@ -415,12 +446,9 @@ void bed_button_report(void) {
 #if USE_BED_LIGHT
 	light_measure_send(1);	// button: always sent
 #endif
-	for(int i = 0; i < ZCL_REPORTING_TABLE_NUM; i++) {
-		reportCfgInfo_t *e = &reportingTab.reportCfgInfo[i];
-		if(e->used && e->clusterID == ZCL_CLUSTER_MS_OCCUPANCY_SENSING && e->attrID == ZCL_ATTRID_OCCUPANCY
-			&& e->endPoint == SENSOR_DEVICE_ENDPOINT && e->minInterval != 0 && e->maxInterval != 0xFFFF)
-			return;	// app_set_thb_report() sends it
-	}
+	onoff_update(1);
+	if(has_report(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, ZCL_ATTRID_OCCUPANCY, 0))
+		return;	// app_set_thb_report() sends it
 	bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, ZCL_ATTRID_OCCUPANCY);
 }
 
