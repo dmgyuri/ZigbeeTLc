@@ -39,10 +39,10 @@ Az On/Off cluster (0x0006) állapota = IN_BED (ON = ágyban, OFF = nincs ágyban
 
 3 rövid gombnyomás (max. ~0,8 mp-enként) indítja, legfeljebb 2 percig tart.
 - 0–5 mp: lépj ki a radar látóteréből (2 m-en kívülre), ilyenkor még nem mér.
-- Üres ágy fázis (LED lassan lélegzik, 3 mp-es ütem): megkeresi a legérzékenyebb R1TH-t, aminél a radar üreset jelez (E). Addig nem lép tovább, amíg a radar ténylegesen üreset nem jelentett.
+- Üres ágy fázis (LED lassan lélegzik, 3 mp-es ütem): először megvárja, hogy a radar 64-es küszöbnél 3 mp-ig folyamatosan üreset mutasson (ha 30 mp alatt nem, 99-cel vár tovább), csak utána keres. megkeresi a legérzékenyebb R1TH-t, aminél a radar üreset jelez (E). Addig nem lép tovább, amíg a radar ténylegesen üreset nem jelentett.
 - Foglalt ágy fázis (LED gyorsan lélegzik, 1 mp-es ütem): ekkor feküdj be. Megvárja, amíg a radar E küszöbbel jelenlétet jelez, utána megkeresi a legkevésbé érzékeny R1TH-t, ami még érzékel (O). Maradj nyugton a végéig.
 - Minden próba után megvárja a radar „RUN” válaszát (újra mér), csak utána figyeli a kimenetet.
-- Eredmény: R1TH (0x5102) = E + (O − E)/4, MR1TH (0x5101) = R1TH + 4, elmentve és elküldve (0x511E–0x5120, 0x5102).
+- Eredmény: R1TH (0x5102) = E + (O − E)/8, MR1TH (0x5101) = R1TH + 4, elmentve és elküldve (0x511E–0x5120, 0x5102).
 - LED a végén: 1 hosszú villanás = jó, 2 = kicsi a különbség (alkalmazva, érdemes ellenőrizni), 10 gyors = 2 percen belül nem sikerült (régi értékek maradnak).
 
 ## Elemállapot bekapcsoláskor
@@ -83,6 +83,7 @@ Elem behelyezése után a LED az elemfeszültséget villogja: 3,2 V vagy több =
 | 0x5123 | uint8 | kalibráció állapota, változáskor elküldve: 1 üres ágy fázis, 2 foglalt fázis, 100 kész, 0 sikertelen (bed.zb: Humidity) | 0 |
 | 0x5124 | uint8 | AT+CFAR (kísérleti, a parancsnév a radar bekapcsolási listájából kikövetkeztetve), 0 = nem küldi | 0 |
 | 0x5125 | uint8 | AT+NMF (kísérleti, ugyanígy), 0 = nem küldi | 0 |
+| 0x5126 | char string | kalibrációs napló: „w<mp>” = mikor lett csendes a radar, utána lépésenként „küszöb:%”, „|” után a foglalt rész | – |
 | 0x5114 | bool | diagnosztika: 0x0000 bit1 = PIR, bit2 = radar OUT élőben (nem mentődik) | 0 |
 
 Tasmota példák (a `0x1234` helyére az eszköz címe vagy neve kerül):

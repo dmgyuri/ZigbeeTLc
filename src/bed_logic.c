@@ -283,7 +283,7 @@ static void pir_activity(u8 rising) {
  *  never empty) within 2 min: failed, 10 fast blinks, settings unchanged.
  * Each step configures only the two thresholds, waits for the radar's "RUN" (back to tracking), then
  * CAL_SETTLE_MS, and watches OUT.
- * Result R1TH = E + (O - E) / 4 (closer to the empty-bed limit: a still sleeper is weaker than someone
+ * Result R1TH = E + (O - E) / 8 (closer to the empty-bed limit: a still sleeper is weaker than someone
  * lying down), MR1TH = R1TH + 4; saved, reported in 0x511E (status), 0x511F (E), 0x5120 (O), 0x5102.
  */
 #define CAL_MAX_MS			120000
@@ -297,7 +297,9 @@ static void pir_activity(u8 rising) {
 #define CAL_TH_MAX			99
 #define CAL_MARGIN_OK		6
 
-enum { CAL_IDLE = 0, CAL_CFG, CAL_SETTLE, CAL_OBS, CAL_WAIT_OCC };
+enum { CAL_IDLE = 0, CAL_CFG, CAL_SETTLE, CAL_OBS, CAL_WAIT_OCC, CAL_WAIT_EMPTY };
+#define CAL_EMPTY_QUIET_MS	3000	// start: OUT low this long at the start threshold = room empty, radar settled
+#define CAL_TH_START		64
 
 static struct {
 	u8 state;
@@ -305,6 +307,7 @@ static struct {
 	u8 lo, hi, th, seen;
 	u8 empty_ok;	// a test at hi saw nothing in the empty bed
 	u8 occ_seen;	// occupied phase: the person was seen at E
+	u8 empty_wait;	// start: waiting for a quiet radar at CAL_TH_START
 	u16 n_obs, n_high;	// OUT samples in the observation / high ones
 	u32 t_start, t_phase, t_occ;
 } s_cal;
@@ -435,7 +438,7 @@ static void cal_finish(u8 status) {
 	u8 e = zcl_occupAttr.cal_empty;
 	u8 o = s_cal.lo;
 	if(status != 3) {
-		u8 r = e + (o - e) / 4;	// close to the empty-bed limit: a sleeper is weak
+		u8 r = e + (o - e) / 8;	// close to the empty-bed limit: O is measured on someone just lying down
 		if(r < e + 2 && e + 2 <= CAL_TH_MAX)
 			r = e + 2;
 		zcl_occupAttr.zone1_s_thres = r;
@@ -482,9 +485,38 @@ static s32 cal_timer_cb(void *arg) {
 	case CAL_SETTLE:	// the first observation waits until CAL_LEAVE_MS: time to walk away
 		if(clock_time_exceed(s_cal.t_phase, CAL_SETTLE_MS * 1000) && t >= CAL_LEAVE_MS) {
 			// occupied phase, first test at E: wait for presence, as long as it takes
-			s_cal.state = (s_cal.occ_phase && s_cal.th == zcl_occupAttr.cal_empty && s_cal.lo == s_cal.th
+			s_cal.state = s_cal.empty_wait ? CAL_WAIT_EMPTY
+				: (s_cal.occ_phase && s_cal.th == zcl_occupAttr.cal_empty && s_cal.lo == s_cal.th
 				&& s_cal.hi == CAL_TH_MAX) ? CAL_WAIT_OCC : CAL_OBS;
+			s_cal.n_high = 0;
 			s_cal.t_phase = clock_time();
+		}
+		break;
+	case CAL_WAIT_EMPTY:	/* the search starts only from a quiet radar: early tests were spoiled by the user
+		 * walking away and by the radar settling after the restart (trace 2026-12-13: 32:100 48:42, then
+		 * 49..56:0) */
+		if(rc2417_read_out())
+			s_cal.n_high = 0;	// here: count of quiet samples in a row
+		else
+			s_cal.n_high++;
+		if(s_cal.n_high >= CAL_EMPTY_QUIET_MS / CAL_TICK_MS) {
+			char b[8];
+			u32 sec = t / 1000;
+			int n = 0;
+			b[n++] = 'w';
+			if(sec >= 100) b[n++] = '0' + (sec / 100) % 10;
+			if(sec >= 10) b[n++] = '0' + (sec / 10) % 10;
+			b[n++] = '0' + sec % 10;
+			b[n++] = ' ';
+			b[n] = 0;
+			cal_log_add(b);
+			s_cal.empty_wait = 0;
+			s_cal.hi = s_cal.th;	// quiet here
+			s_cal.empty_ok = 1;
+			cal_test((s_cal.lo + s_cal.hi) / 2);
+		} else if(s_cal.th < CAL_TH_MAX && clock_time_exceed(s_cal.t_phase, 30000 * 1000)) {
+			cal_log_add("w! ");
+			cal_test(CAL_TH_MAX);	// not quiet in 30 s: least sensitive threshold
 		}
 		break;
 	case CAL_WAIT_OCC:	// OUT high for 1 s in a row = the person is seen at E: search upwards
@@ -538,9 +570,9 @@ static void bed_cal_start(void) {
 	zcl_occupAttr.cal_log[0] = 0;
 	s_cal.t_start = clock_time();
 	s_cal.lo = CAL_TH_MIN;
-	s_cal.hi = 64;	// first search range; widened to CAL_TH_MAX when needed
+	s_cal.empty_wait = 1;
 	cal_led_start();
-	cal_test((s_cal.lo + s_cal.hi) / 2);	// first test: complete configuration with fast timing
+	cal_test(CAL_TH_START);	// complete configuration with fast timing, then wait for a quiet radar
 	TL_ZB_TIMER_SCHEDULE(cal_timer_cb, NULL, CAL_TICK_MS);
 }
 
