@@ -349,6 +349,26 @@ static u32 cal_ms(void) {
 	return (clock_time() - s_cal.t_start) / CLOCK_16M_SYS_TIMER_CLK_1MS;
 }
 
+/* Trace for the coordinator (0x5126): "th:pct " per test, "|" when the occupied phase starts */
+static void cal_log_add(const char *txt) {
+	u8 *l = zcl_occupAttr.cal_log;
+	while(*txt && l[0] < sizeof(zcl_occupAttr.cal_log) - 1)
+		l[1 + l[0]++] = *txt++;
+}
+
+static void cal_log_step(u8 th, u32 pct) {
+	char b[10];
+	int n = 0;
+	if(th >= 10) b[n++] = '0' + th / 10;
+	b[n++] = '0' + th % 10;
+	b[n++] = ':';
+	if(pct >= 100) { b[n++] = '1'; b[n++] = '0'; b[n++] = '0'; }
+	else { if(pct >= 10) b[n++] = '0' + pct / 10; b[n++] = '0' + pct % 10; }
+	b[n++] = ' ';
+	b[n] = 0;
+	cal_log_add(b);
+}
+
 static void cal_test(u8 th) {
 	s_cal.th = th;
 	// occupied phase: motion threshold = static one (lying down counts too)
@@ -389,6 +409,7 @@ static int cal_next(void) {
 		zcl_occupAttr.cal_empty = s_cal.hi;
 		s_cal.occ_phase = 1;
 		s_cal.t_occ = cal_ms();
+		cal_log_add("| ");
 		s_cal.lo = s_cal.hi;
 		s_cal.hi = CAL_TH_MAX;
 		cal_test(s_cal.lo);	// already configured, but restarts settle
@@ -443,6 +464,7 @@ static void cal_finish(u8 status) {
 	bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x511F);
 	bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5120);
 	bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5102);
+	bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5126);
 	cal_progress(status == 3 ? 0 : 100);
 }
 
@@ -483,7 +505,9 @@ static s32 cal_timer_cb(void *arg) {
 		if(rc2417_read_out())
 			s_cal.n_high++;
 		if(clock_time_exceed(s_cal.t_phase, (s_cal.occ_phase ? CAL_OBS_OCC_MS : CAL_OBS_EMPTY_MS) * 1000)) {
-			if(s_cal.n_obs && (u32)s_cal.n_high * 100 >= (u32)s_cal.n_obs * CAL_SEEN_PCT)
+			u32 pct = s_cal.n_obs ? (u32)s_cal.n_high * 100 / s_cal.n_obs : 0;
+			cal_log_step(s_cal.th, pct);
+			if(pct >= CAL_SEEN_PCT)
 				s_cal.seen = 1;
 			sws_printf("CAL: %d -> %d\n", s_cal.th, s_cal.seen);
 			done = cal_next();
@@ -511,6 +535,7 @@ static void bed_cal_start(void) {
 		meas_stop();
 	timer_cancel(&s_quiet_timer);
 	memset(&s_cal, 0, sizeof(s_cal));
+	zcl_occupAttr.cal_log[0] = 0;
 	s_cal.t_start = clock_time();
 	s_cal.lo = CAL_TH_MIN;
 	s_cal.hi = 64;	// first search range; widened to CAL_TH_MAX when needed

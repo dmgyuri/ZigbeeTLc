@@ -221,6 +221,7 @@ typedef struct {
 	u8 cal_occ;			// calibration: highest R1TH still detecting the person
 	u8 radar_cfar;		// AT+CFAR (guessed from the boot banner "CFAR=15"), 0 = not sent
 	u8 radar_nmf;		// AT+NMF (guessed from the boot banner "NMF=3"), 0 = not sent
+	u8 cal_log[64];		// calibration trace, ZCL char string (len + "th:%high" per step, '|' = occupied phase)
 	u8 cal_progress;	// calibration progress, sent at each change (not saved): 1 empty phase,
 						// 2 occupied phase, 100 done ok, 0 failed (bed.zb shows it as Humidity)
 #endif

@@ -564,6 +564,7 @@ const zclAttrInfo_t dhum_attrTbl[] =
 #define ZCL_ATTRID_CAL_EMPTY			0x511F	// UINT8, calibration: lowest clean R1TH, empty bed
 #define ZCL_ATTRID_CAL_OCC				0x5120	// UINT8, calibration: highest detecting R1TH, occupied
 #define ZCL_ATTRID_CAL_PROGRESS			0x5123	// UINT8, calibration progress 1/2/100/0 (sent)
+#define ZCL_ATTRID_CAL_LOG				0x5126	// CHAR_STR, calibration trace (read only)
 #define ZCL_ATTRID_RADAR_CFAR			0x5124	// UINT8, AT+CFAR (experimental), 0 = not sent
 #define ZCL_ATTRID_RADAR_NMF			0x5125	// UINT8, AT+NMF (experimental), 0 = not sent
 #endif
@@ -650,6 +651,7 @@ const zclAttrInfo_t occupancy_attrTbl[] = {
 	{ ZCL_ATTRID_CAL_EMPTY,            ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.cal_empty},
 	{ ZCL_ATTRID_CAL_OCC,              ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.cal_occ},
 	{ ZCL_ATTRID_CAL_PROGRESS,         ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.cal_progress},
+	{ ZCL_ATTRID_CAL_LOG,              ZCL_DATA_TYPE_CHAR_STR, ACCESS_CONTROL_READ, (u8*)zcl_occupAttr.cal_log},
 	{ ZCL_ATTRID_RADAR_CFAR,           ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.radar_cfar},
 	{ ZCL_ATTRID_RADAR_NMF,            ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.radar_nmf},
 #endif
