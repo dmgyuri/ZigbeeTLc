@@ -81,6 +81,8 @@ Elem behelyezése után a LED az elemfeszültséget villogja: 3,2 V vagy több =
 | 0x511F | uint8 | kalibráció: legérzékenyebb R1TH üres ágynál téves jelzés nélkül | 0 |
 | 0x5120 | uint8 | kalibráció: legkevésbé érzékeny R1TH, ami még érzékeli a fekvő embert (0 = egyik sem) | 0 |
 | 0x5123 | uint8 | kalibráció állapota, változáskor elküldve: 1 üres ágy fázis, 2 foglalt fázis, 100 kész, 0 sikertelen (bed.zb: Humidity) | 0 |
+| 0x5124 | uint8 | AT+CFAR (kísérleti, a parancsnév a radar bekapcsolási listájából kikövetkeztetve), 0 = nem küldi | 0 |
+| 0x5125 | uint8 | AT+NMF (kísérleti, ugyanígy), 0 = nem küldi | 0 |
 | 0x5114 | bool | diagnosztika: 0x0000 bit1 = PIR, bit2 = radar OUT élőben (nem mentődik) | 0 |
 
 Tasmota példák (a `0x1234` helyére az eszköz címe vagy neve kerül):

@@ -349,7 +349,8 @@ static u32 cal_ms(void) {
 
 static void cal_test(u8 th) {
 	s_cal.th = th;
-	rc2417_cal_set(th, (th + 4 > CAL_TH_MAX) ? CAL_TH_MAX : th + 4);
+	// occupied phase: motion threshold = static one (lying down counts too)
+	rc2417_cal_set(th, s_cal.occ_phase ? th : ((th + 4 > CAL_TH_MAX) ? CAL_TH_MAX : th + 4));
 	s_cal.seen = 0;
 	s_cal.state = CAL_CFG;
 	s_cal.t_phase = clock_time();

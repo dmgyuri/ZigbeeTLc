@@ -564,6 +564,8 @@ const zclAttrInfo_t dhum_attrTbl[] =
 #define ZCL_ATTRID_CAL_EMPTY			0x511F	// UINT8, calibration: lowest clean R1TH, empty bed
 #define ZCL_ATTRID_CAL_OCC				0x5120	// UINT8, calibration: highest detecting R1TH, occupied
 #define ZCL_ATTRID_CAL_PROGRESS			0x5123	// UINT8, calibration progress 1/2/100/0 (sent)
+#define ZCL_ATTRID_RADAR_CFAR			0x5124	// UINT8, AT+CFAR (experimental), 0 = not sent
+#define ZCL_ATTRID_RADAR_NMF			0x5125	// UINT8, AT+NMF (experimental), 0 = not sent
 #endif
 
 zcl_occupancyAttr_t zcl_occupAttr = {
@@ -648,6 +650,8 @@ const zclAttrInfo_t occupancy_attrTbl[] = {
 	{ ZCL_ATTRID_CAL_EMPTY,            ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.cal_empty},
 	{ ZCL_ATTRID_CAL_OCC,              ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.cal_occ},
 	{ ZCL_ATTRID_CAL_PROGRESS,         ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.cal_progress},
+	{ ZCL_ATTRID_RADAR_CFAR,           ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.radar_cfar},
+	{ ZCL_ATTRID_RADAR_NMF,            ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.radar_nmf},
 #endif
 	{ ZCL_ATTRID_GLOBAL_CLUSTER_REVISION, ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ,  (u8*)&zcl_attr_global_clusterRevision},
 };
@@ -896,10 +900,12 @@ void zcl_occupanceConfig_save(int init) {
 	occupancy_save.light_interval = DEF_LIGHT_INTERVAL;
 	occupancy_save.light_on_occ = DEF_LIGHT_ON_OCC;
 	occupancy_save.cal_status = occupancy_save.cal_empty = occupancy_save.cal_occ = 0;
+	occupancy_save.radar_cfar = occupancy_save.radar_nmf = 0;
 #endif
 	if(nv_flashSingleItemSizeGet(NV_MODULE_APP, NV_ITEM_APP_PIR_CFG, &old_len) == NV_SUCC) {
 		if(old_len == sizeof(occupancy_save)
 #if USE_BED_LOGIC
+			|| old_len == __builtin_offsetof(zcl_occupancy_save_t, radar_cfar)
 			|| old_len == __builtin_offsetof(zcl_occupancy_save_t, cal_status)
 			|| old_len == __builtin_offsetof(zcl_occupancy_save_t, light_interval)
 			|| old_len == __builtin_offsetof(zcl_occupancy_save_t, radar_ftime)
@@ -953,6 +959,7 @@ void zcl_occupanceConfig_save(int init) {
 		occupancy_save.light_interval = DEF_LIGHT_INTERVAL;
 		occupancy_save.light_on_occ = DEF_LIGHT_ON_OCC;
 		occupancy_save.cal_status = occupancy_save.cal_empty = occupancy_save.cal_occ = 0;
+		occupancy_save.radar_cfar = occupancy_save.radar_nmf = 0;
 #endif
 	}
 	if(init) {
@@ -998,6 +1005,8 @@ void zcl_occupanceConfig_save(int init) {
 		zcl_occupAttr.cal_status = occupancy_save.cal_status;
 		zcl_occupAttr.cal_empty = occupancy_save.cal_empty;
 		zcl_occupAttr.cal_occ = occupancy_save.cal_occ;
+		zcl_occupAttr.radar_cfar = occupancy_save.radar_cfar;
+		zcl_occupAttr.radar_nmf = occupancy_save.radar_nmf;
 #endif
 	} else {
 #if USE_SENSOR_RC2417
@@ -1030,6 +1039,8 @@ void zcl_occupanceConfig_save(int init) {
 			|| occupancy_save.radar_r1 != zcl_occupAttr.radar_r1
 			|| occupancy_save.radar_onth != zcl_occupAttr.radar_onth
 			|| occupancy_save.radar_reset != zcl_occupAttr.radar_reset
+			|| occupancy_save.radar_cfar != zcl_occupAttr.radar_cfar
+			|| occupancy_save.radar_nmf != zcl_occupAttr.radar_nmf
 			|| occupancy_save.zone1_m_thres != zcl_occupAttr.zone1_m_thres
 			|| occupancy_save.trith != zcl_occupAttr.trith);
 		if(radar_changed)
@@ -1114,6 +1125,8 @@ void zcl_occupanceConfig_save(int init) {
 			occupancy_save.cal_status = zcl_occupAttr.cal_status;
 			occupancy_save.cal_empty = zcl_occupAttr.cal_empty;
 			occupancy_save.cal_occ = zcl_occupAttr.cal_occ;
+			occupancy_save.radar_cfar = zcl_occupAttr.radar_cfar;
+			occupancy_save.radar_nmf = zcl_occupAttr.radar_nmf;
 #endif
 			ret = nv_flashWriteNew(1, NV_MODULE_APP, NV_ITEM_APP_PIR_CFG,
 					sizeof(occupancy_save), (u8*)&occupancy_save);

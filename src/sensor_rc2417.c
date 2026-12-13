@@ -137,7 +137,11 @@ static u8 rc2417_uart_send_line(const char *cmd, u32 val) {
  * (STOP 3 times); either way the radar is not tracking, so it is power-cycled and configured again,
  * CFG_TRIES configurations in all.
  * The command list is built after power-on, so a setting written during a power-cycle is included. */
+#if USE_BED_LOGIC
+#define CFG_MAX_CMDS	18	// + R1, CFAR, NMF
+#else
 #define CFG_MAX_CMDS	16
+#endif
 #define CFG_TRIES	3
 
 typedef struct {
@@ -240,6 +244,10 @@ static void cfg_build(void) {
 	cfg_add("AT+TAGOUT=", 0, 0);	// no UART streaming
 	cfg_add("AT+TRITH=", zcl_occupAttr.trith ? zcl_occupAttr.trith : DEF_RC2417_TRITH, 0);
 #if USE_BED_LOGIC
+	if(zcl_occupAttr.radar_cfar)	// experimental: command name guessed from the boot banner
+		cfg_add("AT+CFAR=", zcl_occupAttr.radar_cfar, 0);
+	if(zcl_occupAttr.radar_nmf)
+		cfg_add("AT+NMF=", zcl_occupAttr.radar_nmf, 0);
 	cfg_add("AT+ONTH=", s_cal ? 1 : (zcl_occupAttr.radar_onth ? zcl_occupAttr.radar_onth : DEF_RADAR_ONTH), 0);
 	if(zcl_occupAttr.radar_reset && !s_cal)
 		cfg_add("AT+RESET", RC2417_NO_VAL, 500);	// not in the stock firmware: optional
