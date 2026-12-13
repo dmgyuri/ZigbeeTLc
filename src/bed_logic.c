@@ -290,7 +290,9 @@ static void pir_activity(u8 rising) {
 #define CAL_LEAVE_MS		5000	// no observation before: the user walks out of the radar range
 #define CAL_SETTLE_MS		2000	// after "RUN": the radar reports a short presence after a restart
 #define CAL_SEEN_PCT		30		// presence = OUT high in at least this share of the observation
-#define CAL_OBS_EMPTY_MS	3000
+#define CAL_OBS_EMPTY_MS	8000	// a false static presence builds up slowly (3 s: clean even at R1TH 1,
+										// while 2 gave false presence in normal operation)
+#define CAL_EMPTY_MAX_MS	65000	// empty phase ends here with the best clean threshold so far
 #define CAL_OBS_OCC_MS		3000
 #define CAL_TICK_MS			20
 #define CAL_TH_MIN			1
@@ -299,7 +301,8 @@ static void pir_activity(u8 rising) {
 
 enum { CAL_IDLE = 0, CAL_CFG, CAL_SETTLE, CAL_OBS, CAL_WAIT_OCC, CAL_WAIT_EMPTY };
 #define CAL_EMPTY_QUIET_MS	3000	// start: OUT low this long at the start threshold = room empty, radar settled
-#define CAL_TH_START		64
+#define CAL_TH_START		40
+#define CAL_TH_SEARCH_MIN	4	// empty search range: R1TH 2 was too sensitive in practice
 
 static struct {
 	u8 state;
@@ -400,7 +403,7 @@ static int cal_next(void) {
 			s_cal.hi = s_cal.th;	// clean: hi is always a tested clean threshold from here on
 			s_cal.empty_ok = 1;
 		}
-		if(s_cal.lo < s_cal.hi) {
+		if(s_cal.lo < s_cal.hi && !(s_cal.empty_ok && cal_ms() >= CAL_EMPTY_MAX_MS)) {
 			cal_test((s_cal.lo + s_cal.hi) / 2);
 			return 0;
 		}
@@ -569,7 +572,7 @@ static void bed_cal_start(void) {
 	memset(&s_cal, 0, sizeof(s_cal));
 	zcl_occupAttr.cal_log[0] = 0;
 	s_cal.t_start = clock_time();
-	s_cal.lo = CAL_TH_MIN;
+	s_cal.lo = CAL_TH_SEARCH_MIN;
 	s_cal.empty_wait = 1;
 	cal_led_start();
 	cal_test(CAL_TH_START);	// complete configuration with fast timing, then wait for a quiet radar
