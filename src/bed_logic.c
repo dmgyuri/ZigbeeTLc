@@ -298,6 +298,7 @@ static void pir_activity(u8 rising) {
 #define CAL_TH_MIN			1
 #define CAL_TH_MAX			99
 #define CAL_MARGIN_OK		6
+#define CAL_R_MAX			19	// least sensitive R1TH of the stock firmware
 
 enum { CAL_IDLE = 0, CAL_CFG, CAL_SETTLE, CAL_OBS, CAL_WAIT_OCC, CAL_WAIT_EMPTY };
 #define CAL_EMPTY_QUIET_MS	3000	// start: OUT low this long at the start threshold = room empty, radar settled
@@ -444,8 +445,13 @@ static void cal_finish(u8 status) {
 		u8 r = e + (o - e) / 8;	// close to the empty-bed limit: O is measured on someone just lying down
 		if(r < e + 2 && e + 2 <= CAL_TH_MAX)
 			r = e + 2;
+		/* Stock Tuya firmware sensitivity table (flash 0x3fe00, levels 1..10): MR1TH/R1TH from 25/19
+		 * (least sensitive) to 9/7, default 14/11. A result above its least sensitive level only comes
+		 * from a disturbed measurement: limit it there. MR1TH in the table's ratio, ~R1TH * 4/3. */
+		if(r > CAL_R_MAX)
+			r = CAL_R_MAX;
 		zcl_occupAttr.zone1_s_thres = r;
-		zcl_occupAttr.zone1_m_thres = (r + 4 > CAL_TH_MAX) ? CAL_TH_MAX : r + 4;
+		zcl_occupAttr.zone1_m_thres = r + r / 3;
 		zcl_occupAttr.cal_occ = o;
 		status = (o >= e + CAL_MARGIN_OK) ? 1 : 2;
 	} else {
