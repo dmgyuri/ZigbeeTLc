@@ -1,0 +1,9 @@
+#Z2Tv1
+# ZG-204ZM bed sensor (ZigbeeTLc bed firmware), everything shown as Humidity:
+#  bed state (0406/0000): OFF_BED = 10, IN_BED = 60
+#  calibration progress (0406/5123): 1 empty phase, 2 occupied phase, 100 done, 0 failed
+# Tasmota starts its 90 s virtual occupancy timer only for 0406/0000, so it no longer resets.
+# Humidity is in 0.01 % on the wire (Tasmota divides by 100 after these synonyms).
+:ZG-204ZM-bed,
+0406/0000=0405/0000,mul:5000,add:1000
+0406/5123=0405/0000,mul:100

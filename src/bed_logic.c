@@ -337,6 +337,12 @@ static void cal_led_stop(void) {
 	light_off();
 }
 
+/* Calibration progress for the coordinator: 1 empty phase, 2 occupied phase, 100 ok, 0 failed */
+static void cal_progress(u8 v) {
+	zcl_occupAttr.cal_progress = v;
+	bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5123);
+}
+
 static u32 cal_ms(void) {
 	return (clock_time() - s_cal.t_start) / CLOCK_16M_SYS_TIMER_CLK_1MS;
 }
@@ -376,6 +382,7 @@ static int cal_next(void) {
 		zcl_occupAttr.cal_empty = s_cal.hi;
 		s_cal.occ_phase = 1;
 		s_cal.t_occ = cal_ms();
+		cal_progress(2);
 		s_cal.lo = s_cal.hi;
 		s_cal.hi = CAL_TH_MAX;
 		cal_test(s_cal.lo);	// already configured, but restarts settle
@@ -427,6 +434,7 @@ static void cal_finish(u8 status) {
 	bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x511F);
 	bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5120);
 	bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5102);
+	cal_progress(status == 3 ? 0 : 100);
 }
 
 static s32 cal_timer_cb(void *arg) {
@@ -491,6 +499,7 @@ static void bed_cal_start(void) {
 	s_cal.lo = CAL_TH_MIN;
 	s_cal.hi = 64;	// first search range; widened to CAL_TH_MAX when needed
 	cal_led_start();
+	cal_progress(1);
 	cal_test((s_cal.lo + s_cal.hi) / 2);	// first test: complete configuration with fast timing
 	TL_ZB_TIMER_SCHEDULE(cal_timer_cb, NULL, CAL_TICK_MS);
 }

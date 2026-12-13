@@ -80,6 +80,7 @@ Elem behelyezése után a LED az elemfeszültséget villogja: 3,2 V vagy több =
 | 0x511E | uint8 | kalibráció eredménye (csak olvasható): 0 nem volt, 1 jó, 2 kicsi a különbség (alkalmazva), 3 sikertelen (nem alkalmazva) | 0 |
 | 0x511F | uint8 | kalibráció: legérzékenyebb R1TH üres ágynál téves jelzés nélkül | 0 |
 | 0x5120 | uint8 | kalibráció: legkevésbé érzékeny R1TH, ami még érzékeli a fekvő embert (0 = egyik sem) | 0 |
+| 0x5123 | uint8 | kalibráció állapota, változáskor elküldve: 1 üres ágy fázis, 2 foglalt fázis, 100 kész, 0 sikertelen (bed.zb: Humidity) | 0 |
 | 0x5114 | bool | diagnosztika: 0x0000 bit1 = PIR, bit2 = radar OUT élőben (nem mentődik) | 0 |
 
 Tasmota példák (a `0x1234` helyére az eszköz címe vagy neve kerül):
