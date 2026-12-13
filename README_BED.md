@@ -38,7 +38,8 @@ Az On/Off cluster (0x0006) állapota = IN_BED (ON = ágyban, OFF = nincs ágyban
 ## Radar-kalibráció ágy alá szereléshez
 
 3 rövid gombnyomás (max. ~0,8 mp-enként) indítja, 40 mp-ig tart, közben a LED „lélegzik”: az üres ágyas részben lassan (3 mp-es ütem), 20 mp-től – ekkor kell befeküdni – gyorsan (1 mp-es ütem).
-- 0–20 mp: az ágy legyen üres. A firmware megkeresi a legérzékenyebb R1TH-t, aminél nincs téves jelenlét (E).
+- 0–5 mp: lépj ki a radar látóteréből (2 m-en kívülre), ilyenkor még nem mér.
+- 5–20 mp: az ágy és a környéke legyen üres. A firmware megkeresi a legérzékenyebb R1TH-t, aminél nincs téves jelenlét (E).
 - kb. 20 mp-nél feküdjön be valaki, és maradjon nyugton a végéig.
 - 23–40 mp: megkeresi a legkevésbé érzékeny R1TH-t, ami még érzékeli (O).
 - Eredmény: R1TH (0x5102) = E + (O − E)/3, MR1TH (0x5101) = R1TH + 4, elmentve és elküldve (0x511E–0x5120, 0x5102).

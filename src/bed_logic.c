@@ -273,7 +273,8 @@ static void pir_activity(u8 rising) {
  *
  * Bed frames damp the radar very differently (wood + foam vs a metal spring mesh), so the zone 1
  * thresholds (R1TH static, MR1TH motion; higher = less sensitive) are found on the spot:
- *  0..20 s, bed empty: binary search for the lowest R1TH with no presence (E);
+ *  0..5 s: the user walks away (radar configured, not observed);
+ *  5..20 s, bed empty: binary search for the lowest R1TH with no presence (E);
  *  20..23 s: someone lies down (not measured);
  *  23..40 s, bed occupied: binary search above E for the highest R1TH still seeing the person (O).
  * Each step configures only the two thresholds (HOLD 1 s, fast timing for the whole calibration), waits
@@ -284,6 +285,7 @@ static void pir_activity(u8 rising) {
  */
 #define CAL_TOTAL_MS		40000
 #define CAL_EMPTY_END_MS	20000
+#define CAL_LEAVE_MS		5000	// no observation before: the user walks out of the radar range
 #define CAL_OCC_START_MS	23000
 #define CAL_SETTLE_MS		800
 #define CAL_OBS_MS			2000
@@ -441,8 +443,8 @@ static s32 cal_timer_cb(void *arg) {
 			s_cal.t_phase = clock_time();
 		}
 		break;
-	case CAL_SETTLE:
-		if(clock_time_exceed(s_cal.t_phase, CAL_SETTLE_MS * 1000)) {
+	case CAL_SETTLE:	// the first observation waits until CAL_LEAVE_MS: time to walk away
+		if(clock_time_exceed(s_cal.t_phase, CAL_SETTLE_MS * 1000) && t >= CAL_LEAVE_MS) {
 			s_cal.state = CAL_OBS;
 			s_cal.t_phase = clock_time();
 		}
