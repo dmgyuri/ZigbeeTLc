@@ -279,7 +279,8 @@ static void pir_activity(u8 rising) {
  * Each step configures only the two thresholds (HOLD 1 s, fast timing for the whole calibration), waits
  * CAL_SETTLE_MS and watches OUT for CAL_OBS_MS. Result R1TH = E + (O - E) / 3 (closer to the empty-bed
  * limit: a still sleeper is weaker than someone lying down), MR1TH = R1TH + 4; saved, reported in
- * 0x511E (status), 0x511F (E), 0x5120 (O), 0x5101/0x5102. The LED breathes (PWM) meanwhile.
+ * 0x511E (status), 0x511F (E), 0x5120 (O), 0x5101/0x5102. The LED breathes (PWM) meanwhile: slowly
+ * while the bed must be empty, fast from 20 s on (lie down).
  */
 #define CAL_TOTAL_MS		40000
 #define CAL_EMPTY_END_MS	20000
@@ -319,9 +320,11 @@ static void cal_led_start(void) {
 	gpio_set_func(GPIO_LED, AS_PWM1_N);
 }
 
+/* Empty bed phase: slow breath (3 s); from 20 s on (lie down now, occupied phase): fast (1 s) */
 static void cal_led_update(u32 t_ms) {
-	u32 p = t_ms % 2000;	// 2 s breath
-	u32 x = (p < 1000) ? p : 2000 - p;	// 0..1000..0
+	u32 period = (t_ms < CAL_EMPTY_END_MS) ? 3000 : 1000;
+	u32 p = (t_ms < CAL_EMPTY_END_MS) ? t_ms % period : (t_ms - CAL_EMPTY_END_MS) % period;
+	u32 x = (p < period / 2 ? p : period - p) * 2000 / period;	// 0..1000..0
 	u32 duty = (x * x / 1000) * (CAL_PWM_CYCLE / 1000);	// square: looks smooth to the eye
 	pwm_set_cmp(CAL_PWM_ID, duty);
 }
