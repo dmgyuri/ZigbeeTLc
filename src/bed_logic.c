@@ -279,7 +279,8 @@ static void pir_activity(u8 rising) {
  *    sensitive threshold, that test is repeated.
  *  Occupied phase (LED breathes fast = lie down now): R1TH = E, wait until the radar reports presence,
  *    then binary search above E for the highest R1TH still seeing the person (O).
- *  No result within 2 min: failed, 10 fast blinks, settings unchanged.
+ *  At 2 min the upward search ends with the best threshold so far; the person never seen (or the bed
+ *  never empty) within 2 min: failed, 10 fast blinks, settings unchanged.
  * Each step configures only the two thresholds, waits for the radar's "RUN" (back to tracking), then
  * CAL_SETTLE_MS, and watches OUT.
  * Result R1TH = E + (O - E) / 3 (closer to the empty-bed limit: a still sleeper is weaker than someone
@@ -302,6 +303,7 @@ static struct {
 	u8 occ_phase;	// 0: empty bed, 1: occupied
 	u8 lo, hi, th, seen;
 	u8 empty_ok;	// a test at hi saw nothing in the empty bed
+	u8 occ_seen;	// occupied phase: the person was seen at E
 	u32 t_start, t_phase, t_occ;
 } s_cal;
 
@@ -451,6 +453,7 @@ static s32 cal_timer_cb(void *arg) {
 			sws_printf("CAL: %d ms, occupied\n", t);
 			s_cal.state = CAL_OBS;
 			s_cal.seen = 1;
+			s_cal.occ_seen = 1;
 			done = cal_next();
 		}
 		break;
@@ -469,8 +472,8 @@ static s32 cal_timer_cb(void *arg) {
 		cal_finish(1);
 		return -1;
 	}
-	if(t >= CAL_MAX_MS) {	// 2 min without a result
-		cal_finish(3);
+	if(t >= CAL_MAX_MS) {	// 2 min: the person was seen -> best result so far (lo), else failed
+		cal_finish(s_cal.occ_seen ? 1 : 3);
 		return -1;
 	}
 	return 0;

@@ -353,9 +353,23 @@ void rc2417_task(void) {
 				cfg_next(1);
 				return;
 			} else if(s_cfg.w == (((u32)'S' << 24) | ('T' << 16) | ('O' << 8) | 'P')) {
+#if USE_RC2412_CMDS
+				// "STOP" (radar enters configuration mode): try again after 100 ms (sent at once, the
+				// repeated command was sometimes garbled: "AT+ERR")
+				s_cfg.t0 = clock_time();
+				s_cfg.wait_ms = 100;
+#else
 				s_cfg.wait_ms = 0;	// answer "STOP" = try again now
+#endif
 				break;
 			}
+#if USE_RC2412_CMDS
+			else if((s_cfg.w & 0xffffff) == (('E' << 16) | ('R' << 8) | 'R')) {
+				s_cfg.t0 = clock_time();	// "AT+ERR": command garbled or refused, again after 100 ms
+				s_cfg.wait_ms = 100;
+				break;
+			}
+#endif
 		}
 	}
 	if(!clock_time_exceed(s_cfg.t0, s_cfg.wait_ms * 1000))
