@@ -427,6 +427,9 @@ static void cal_finish(u8 status) {
 	sws_printf("CAL: status %d, E %d, O %d\n", status, zcl_occupAttr.cal_empty, zcl_occupAttr.cal_occ);
 	zcl_occupanceConfig_save(0);
 	rc2417_cal_end();	// radar back to the normal settings
+	/* bed logic resumes: someone already present must count as a new radar edge (radar-only mode
+	 * starts its quiet timer on a rising OUT; the level before the calibration is stale) */
+	s_last_out = 0;
 #if USE_BLINK_LED
 	if(status == 3)
 		light_blink_start(10, 100, 100);	// failed: 10 fast blinks
