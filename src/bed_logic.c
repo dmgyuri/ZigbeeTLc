@@ -518,7 +518,7 @@ void task_pir(void) {
 		u32 mv = measured_battery.mv;
 		u8 n = (mv >= 3200) ? 4 : (mv <= 2800) ? 1 : 1 + ((mv - 2800) * 3 + 200) / 400;
 		light_blink_stop();
-		light_blink_start(n, 300, 400);
+		light_blink_start(n, 150, 200);	// fast: battery state
 #endif
 #ifdef ZCL_ON_OFF
 		g_zcl_onOffAttrs.onOff = ZCL_ONOFF_STATUS_OFF;	// not the NV value: follows IN_BED
