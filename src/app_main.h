@@ -216,6 +216,9 @@ typedef struct {
 	u8 radar_reset;		// 1: AT+RESET at the end of the configuration (unverified command)
 	u16 light_interval;	// s: light sensor (PB6) measure + send period, 0 = off
 	u8 light_on_occ;	// 1: also measure + send the light value when IN_BED changes
+	u8 cal_status;		// radar calibration: 0 none, 1 ok, 2 small margin, 3 failed (not applied)
+	u8 cal_empty;		// calibration: lowest R1TH without presence in the empty bed
+	u8 cal_occ;			// calibration: highest R1TH still detecting the person
 #endif
 } zcl_occupancyAttr_t;
 
@@ -251,6 +254,9 @@ typedef struct {
 	u8 radar_reset;
 	u16 light_interval;	// added later
 	u8 light_on_occ;
+	u8 cal_status;		// added later
+	u8 cal_empty;
+	u8 cal_occ;
 #endif
 } zcl_occupancy_save_t;
 

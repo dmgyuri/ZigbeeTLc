@@ -29,6 +29,7 @@
 #include "sensor_rc2417.h"
 #include "app_ui.h"
 #include "bed_logic.h"
+#include "sensor_pir.h"
 #if USE_BED_LIGHT
 #include "battery.h"
 #include "sensor_lx.h"
@@ -268,6 +269,239 @@ static void pir_activity(u8 rising) {
 }
 
 /*******************************************************************
+ * Radar calibration for the place under the bed (3 short button presses, 40 s)
+ *
+ * Bed frames damp the radar very differently (wood + foam vs a metal spring mesh), so the zone 1
+ * thresholds (R1TH static, MR1TH motion; higher = less sensitive) are found on the spot:
+ *  0..20 s, bed empty: binary search for the lowest R1TH with no presence (E);
+ *  20..23 s: someone lies down (not measured);
+ *  23..40 s, bed occupied: binary search above E for the highest R1TH still seeing the person (O).
+ * Each step configures only the two thresholds (HOLD 1 s, fast timing for the whole calibration), waits
+ * CAL_SETTLE_MS and watches OUT for CAL_OBS_MS. Result R1TH = E + (O - E) / 3 (closer to the empty-bed
+ * limit: a still sleeper is weaker than someone lying down), MR1TH = R1TH + 4; saved, reported in
+ * 0x511E (status), 0x511F (E), 0x5120 (O), 0x5101/0x5102. The LED breathes (PWM) meanwhile.
+ */
+#define CAL_TOTAL_MS		40000
+#define CAL_EMPTY_END_MS	20000
+#define CAL_OCC_START_MS	23000
+#define CAL_SETTLE_MS		800
+#define CAL_OBS_MS			2000
+#define CAL_STEP_MAX_MS		(1200 + CAL_SETTLE_MS + CAL_OBS_MS)	// configuration ~0.7 s
+#define CAL_TICK_MS			20
+#define CAL_TH_MIN			2
+#define CAL_TH_EMPTY_MAX	64
+#define CAL_TH_MAX			99
+#define CAL_MARGIN_OK		6
+
+enum { CAL_IDLE = 0, CAL_CFG, CAL_SETTLE, CAL_OBS, CAL_WAIT, CAL_END };
+
+static struct {
+	u8 state;
+	u8 occ_phase;	// 0: empty bed, 1: occupied
+	u8 lo, hi, th, seen;
+	u8 empty_ok;	// some threshold saw nothing in the empty bed
+	u8 occ_ok;		// some threshold saw the person
+	u32 t_start, t_phase;
+	ev_timer_event_t *timer;
+} s_cal;
+
+/* LED breathing: PD3 = PWM1_N (TLSR8258), LED active low -> brightness ~ duty */
+#define CAL_PWM_ID		1
+#define CAL_PWM_CYCLE	24000	// 1 kHz at 24 MHz
+static void cal_led_start(void) {
+	light_blink_stop();
+	reg_clk_en0 |= FLD_CLK0_PWM_EN;
+	reg_pwm_clk = 0;	// = system clock
+	pwm_set_mode(CAL_PWM_ID, PWM_NORMAL_MODE);
+	pwm_set_phase(CAL_PWM_ID, 0);
+	pwm_set_cycle_and_duty(CAL_PWM_ID, CAL_PWM_CYCLE, 0);
+	pwm_start(CAL_PWM_ID);
+	gpio_set_func(GPIO_LED, AS_PWM1_N);
+}
+
+static void cal_led_update(u32 t_ms) {
+	u32 p = t_ms % 2000;	// 2 s breath
+	u32 x = (p < 1000) ? p : 2000 - p;	// 0..1000..0
+	u32 duty = (x * x / 1000) * (CAL_PWM_CYCLE / 1000);	// square: looks smooth to the eye
+	pwm_set_cmp(CAL_PWM_ID, duty);
+}
+
+static void cal_led_stop(void) {
+	pwm_stop(CAL_PWM_ID);
+	gpio_set_func(GPIO_LED, AS_GPIO);
+	gpio_set_output_en(GPIO_LED, 1);
+	light_off();
+}
+
+static u32 cal_ms(void) {
+	return (clock_time() - s_cal.t_start) / CLOCK_16M_SYS_TIMER_CLK_1MS;
+}
+
+static void cal_step_start(void) {
+	if(s_cal.occ_phase)
+		s_cal.th = (s_cal.lo + s_cal.hi + 1) / 2;
+	else
+		s_cal.th = (s_cal.lo + s_cal.hi) / 2;
+	u8 mth = (s_cal.th + 4 > CAL_TH_MAX) ? CAL_TH_MAX : s_cal.th + 4;
+	rc2417_cal_set(s_cal.th, mth);
+	s_cal.seen = 0;
+	s_cal.state = CAL_CFG;
+	sws_printf("CAL: %d ms, test %d\n", cal_ms(), s_cal.th);
+}
+
+/* A step is over: narrow the search */
+static void cal_step_done(void) {
+	sws_printf("CAL: %d -> %d\n", s_cal.th, s_cal.seen);
+	if(!s_cal.occ_phase) {
+		if(s_cal.seen)
+			s_cal.lo = s_cal.th + 1;	// false presence: less sensitive
+		else {
+			s_cal.hi = s_cal.th;		// clean: try more sensitive
+			s_cal.empty_ok = 1;
+		}
+	} else {
+		if(s_cal.seen) {
+			s_cal.lo = s_cal.th;		// still sees the person: try less sensitive
+			s_cal.occ_ok = 1;
+		} else
+			s_cal.hi = s_cal.th - 1;
+	}
+}
+
+/* Next step, or wait for the occupied phase / the end */
+static void cal_next(void) {
+	u32 t = cal_ms();
+	if(!s_cal.occ_phase) {
+		if(s_cal.lo < s_cal.hi && t + CAL_STEP_MAX_MS <= CAL_EMPTY_END_MS) {
+			cal_step_start();
+			return;
+		}
+		// empty phase over: E = hi (most sensitive threshold without presence)
+		zcl_occupAttr.cal_empty = s_cal.hi;
+		s_cal.occ_phase = 1;
+		s_cal.lo = s_cal.hi;
+		s_cal.hi = CAL_TH_MAX;
+		s_cal.state = CAL_WAIT;	// until CAL_OCC_START_MS
+		return;
+	}
+	if(t < CAL_OCC_START_MS) {
+		s_cal.state = CAL_WAIT;
+		return;
+	}
+	if(s_cal.lo < s_cal.hi && t + CAL_STEP_MAX_MS <= CAL_TOTAL_MS) {
+		cal_step_start();
+		return;
+	}
+	s_cal.state = CAL_END;	// result at CAL_TOTAL_MS
+}
+
+/* Called from cal_timer_cb only (the timer ends with its return value) */
+static void cal_finish(void) {
+	s_cal.timer = NULL;
+	s_cal.state = CAL_IDLE;
+	cal_led_stop();
+	u8 e = zcl_occupAttr.cal_empty;
+	u8 o = s_cal.lo;
+	zcl_occupAttr.cal_occ = s_cal.occ_ok ? o : 0;
+	if(!s_cal.empty_ok) {
+		zcl_occupAttr.cal_status = 3;	// false presence even at the least sensitive test: not applied
+	} else {
+		u8 r = e + (o - e) / 3;
+		if(r < e + 2 && e + 2 <= CAL_TH_MAX)
+			r = e + 2;
+		zcl_occupAttr.zone1_s_thres = r;
+		zcl_occupAttr.zone1_m_thres = (r + 4 > CAL_TH_MAX) ? CAL_TH_MAX : r + 4;
+		zcl_occupAttr.cal_status = (s_cal.occ_ok && o >= e + CAL_MARGIN_OK) ? 1 : 2;
+	}
+	sws_printf("CAL: status %d, E %d, O %d\n", zcl_occupAttr.cal_status, e, o);
+	zcl_occupanceConfig_save(0);
+	rc2417_cal_end();	// radar back to the normal settings
+#if USE_BLINK_LED
+	if(zcl_occupAttr.cal_status == 3)
+		light_blink_start(10, 100, 100);	// failed: fast blinks
+	else
+		light_blink_start(zcl_occupAttr.cal_status, 600, 400);	// 1 = ok, 2 = small margin
+#endif
+	bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x511E);
+	bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x511F);
+	bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5120);
+	bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5102);
+}
+
+static s32 cal_timer_cb(void *arg) {
+	u32 t = cal_ms();
+	cal_led_update(t);
+	switch(s_cal.state) {
+	case CAL_CFG:
+		if(!rc2417_cfg_running()) {
+			s_cal.state = CAL_SETTLE;
+			s_cal.t_phase = clock_time();
+		}
+		break;
+	case CAL_SETTLE:
+		if(clock_time_exceed(s_cal.t_phase, CAL_SETTLE_MS * 1000)) {
+			s_cal.state = CAL_OBS;
+			s_cal.t_phase = clock_time();
+		}
+		break;
+	case CAL_OBS:
+		if(rc2417_read_out())
+			s_cal.seen = 1;
+		if(clock_time_exceed(s_cal.t_phase, CAL_OBS_MS * 1000)) {
+			cal_step_done();
+			cal_next();
+		}
+		break;
+	case CAL_WAIT:
+		cal_next();
+		break;
+	case CAL_END:
+	default:
+		break;
+	}
+	if(t >= CAL_TOTAL_MS && (s_cal.state == CAL_END || s_cal.state == CAL_WAIT)) {
+		cal_finish();
+		return -1;
+	}
+	if(t >= CAL_TOTAL_MS + 3000) {	// a step overran (radar slow): give up the step
+		cal_finish();
+		return -1;
+	}
+	return 0;
+}
+
+static void bed_cal_start(void) {
+	if(s_cal.state != CAL_IDLE || !zcl_occupAttr.radar_en)
+		return;
+	// bed logic paused: no checks, no timers
+	if(s_meas != MEAS_IDLE)
+		meas_stop();
+	timer_cancel(&s_quiet_timer);
+	memset(&s_cal, 0, sizeof(s_cal));
+	s_cal.t_start = clock_time();
+	s_cal.lo = CAL_TH_MIN;
+	s_cal.hi = CAL_TH_EMPTY_MAX;
+	cal_led_start();
+	cal_step_start();	// first step: complete configuration with fast timing
+	s_cal.timer = TL_ZB_TIMER_SCHEDULE(cal_timer_cb, NULL, CAL_TICK_MS);
+}
+
+/* Button pressed (app_ui.c): 3 short presses within ~0.8 s of each other start the calibration */
+void bed_button_press(void) {
+	static u32 t_last;
+	static u8 n;
+	if(n && !clock_time_exceed(t_last, 800 * 1000))
+		n++;
+	else
+		n = 1;
+	t_last = clock_time();
+	if(n >= 3) {
+		n = 0;
+		bed_cal_start();
+	}
+}
+
+/*******************************************************************
  * @brief	Task PIR / bed logic, called from the main loop
  */
 void task_pir(void) {
@@ -279,6 +513,8 @@ void task_pir(void) {
 		light_arm();
 #endif
 	}
+	if(s_cal.state != CAL_IDLE)
+		return;	// calibration running: bed logic paused
 	u8 pir_on = gpio_read(GPIO_PIR) ? PIR_ON : !PIR_ON;
 	if(pir_on != s_last_pir) {
 		if(s_last_pir != 0xff || pir_on)

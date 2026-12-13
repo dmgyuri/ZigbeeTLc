@@ -223,6 +223,7 @@ void task_keys(void) {
 			app_set_thb_report();
 #if USE_BED_LOGIC
 			bed_button_report();
+			bed_button_press();
 #endif
 #if !USE_BLE
 			if(zb_isDeviceJoinedNwk() && !g_sensorAppCtx.linkDown) {

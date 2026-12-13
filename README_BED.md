@@ -35,6 +35,15 @@ A 16-os láb (PB6) feszültségét méri az elemfeszültséghez képest (sötét
 
 Az On/Off cluster (0x0006) állapota = IN_BED (ON = ágyban, OFF = nincs ágyban), így a Tasmota főoldalán látszik az utolsó állapot. Állapotváltáskor és gombnyomáskor megy ki, Tasmota-beállítás nélkül. A Tasmotából küldött On/Off parancs nem állít semmit: a szenzor a valódi állapotot küldi vissza.
 
+## Radar-kalibráció ágy alá szereléshez
+
+3 rövid gombnyomás (max. ~0,8 mp-enként) indítja, 40 mp-ig tart, közben a LED lassan „lélegzik”.
+- 0–20 mp: az ágy legyen üres. A firmware megkeresi a legérzékenyebb R1TH-t, aminél nincs téves jelenlét (E).
+- kb. 20 mp-nél feküdjön be valaki, és maradjon nyugton a végéig.
+- 23–40 mp: megkeresi a legkevésbé érzékeny R1TH-t, ami még érzékeli (O).
+- Eredmény: R1TH (0x5102) = E + (O − E)/3, MR1TH (0x5101) = R1TH + 4, elmentve és elküldve (0x511E–0x5120, 0x5102).
+- LED a végén: 1 hosszú villanás = jó, 2 = kicsi a különbség (alkalmazva, érdemes ellenőrizni), 10 gyors = sikertelen (régi értékek maradnak).
+
 ## Gomb és párosítás
 
 - Rövid gombnyomás: az Occupancy (0x0406/0x0000) mindig elmegy, Tasmota-beállítás nélkül is (ha nincs bind, a koordinátornak), az akkumulátor-adatokkal együtt.
@@ -63,6 +72,9 @@ Az On/Off cluster (0x0006) állapota = IN_BED (ON = ágyban, OFF = nincs ágyban
 | 0x511B | bool | AT+RESET a konfiguráció végén (a gyári fw nem küldi, nem ellenőrzött) | 0 |
 | 0x511C | uint16 | fényérzékelő (16-os láb, PB6) mérési periódusa, mp (0 = ki, min. 5); küldés csak 10 %-nál nagyobb változásnál | 600 |
 | 0x511D | bool | mérés és küldés IN_BED/OFF_BED változáskor is (a változástól függetlenül) | 1 |
+| 0x511E | uint8 | kalibráció eredménye (csak olvasható): 0 nem volt, 1 jó, 2 kicsi a különbség (alkalmazva), 3 sikertelen (nem alkalmazva) | 0 |
+| 0x511F | uint8 | kalibráció: legérzékenyebb R1TH üres ágynál téves jelzés nélkül | 0 |
+| 0x5120 | uint8 | kalibráció: legkevésbé érzékeny R1TH, ami még érzékeli a fekvő embert (0 = egyik sem) | 0 |
 | 0x5114 | bool | diagnosztika: 0x0000 bit1 = PIR, bit2 = radar OUT élőben (nem mentődik) | 0 |
 
 Tasmota példák (a `0x1234` helyére az eszköz címe vagy neve kerül):

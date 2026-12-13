@@ -560,6 +560,9 @@ const zclAttrInfo_t dhum_attrTbl[] =
 #define ZCL_ATTRID_RADAR_RESET			0x511B	// BOOLEAN, AT+RESET at the end of the configuration
 #define ZCL_ATTRID_LIGHT_INTERVAL		0x511C	// UINT16, s: light sensor send period, 0 = off
 #define ZCL_ATTRID_LIGHT_ON_OCC			0x511D	// BOOLEAN, light value also on IN_BED change
+#define ZCL_ATTRID_CAL_STATUS			0x511E	// UINT8, radar calibration result (read only)
+#define ZCL_ATTRID_CAL_EMPTY			0x511F	// UINT8, calibration: lowest clean R1TH, empty bed
+#define ZCL_ATTRID_CAL_OCC				0x5120	// UINT8, calibration: highest detecting R1TH, occupied
 #endif
 
 zcl_occupancyAttr_t zcl_occupAttr = {
@@ -640,6 +643,9 @@ const zclAttrInfo_t occupancy_attrTbl[] = {
 	{ ZCL_ATTRID_RADAR_RESET,          ZCL_DATA_TYPE_BOOLEAN, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.radar_reset},
 	{ ZCL_ATTRID_LIGHT_INTERVAL,       ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.light_interval},
 	{ ZCL_ATTRID_LIGHT_ON_OCC,         ZCL_DATA_TYPE_BOOLEAN, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.light_on_occ},
+	{ ZCL_ATTRID_CAL_STATUS,           ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.cal_status},
+	{ ZCL_ATTRID_CAL_EMPTY,            ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.cal_empty},
+	{ ZCL_ATTRID_CAL_OCC,              ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.cal_occ},
 #endif
 	{ ZCL_ATTRID_GLOBAL_CLUSTER_REVISION, ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ,  (u8*)&zcl_attr_global_clusterRevision},
 };
@@ -887,10 +893,12 @@ void zcl_occupanceConfig_save(int init) {
 	occupancy_save.radar_reset = DEF_RADAR_RESET;
 	occupancy_save.light_interval = DEF_LIGHT_INTERVAL;
 	occupancy_save.light_on_occ = DEF_LIGHT_ON_OCC;
+	occupancy_save.cal_status = occupancy_save.cal_empty = occupancy_save.cal_occ = 0;
 #endif
 	if(nv_flashSingleItemSizeGet(NV_MODULE_APP, NV_ITEM_APP_PIR_CFG, &old_len) == NV_SUCC) {
 		if(old_len == sizeof(occupancy_save)
 #if USE_BED_LOGIC
+			|| old_len == __builtin_offsetof(zcl_occupancy_save_t, cal_status)
 			|| old_len == __builtin_offsetof(zcl_occupancy_save_t, light_interval)
 			|| old_len == __builtin_offsetof(zcl_occupancy_save_t, radar_ftime)
 			|| old_len == __builtin_offsetof(zcl_occupancy_save_t, bed_radar_only)
@@ -942,6 +950,7 @@ void zcl_occupanceConfig_save(int init) {
 		occupancy_save.radar_reset = DEF_RADAR_RESET;
 		occupancy_save.light_interval = DEF_LIGHT_INTERVAL;
 		occupancy_save.light_on_occ = DEF_LIGHT_ON_OCC;
+		occupancy_save.cal_status = occupancy_save.cal_empty = occupancy_save.cal_occ = 0;
 #endif
 	}
 	if(init) {
@@ -984,6 +993,9 @@ void zcl_occupanceConfig_save(int init) {
 		zcl_occupAttr.radar_reset = occupancy_save.radar_reset ? 1 : 0;
 		zcl_occupAttr.light_interval = occupancy_save.light_interval;
 		zcl_occupAttr.light_on_occ = occupancy_save.light_on_occ ? 1 : 0;
+		zcl_occupAttr.cal_status = occupancy_save.cal_status;
+		zcl_occupAttr.cal_empty = occupancy_save.cal_empty;
+		zcl_occupAttr.cal_occ = occupancy_save.cal_occ;
 #endif
 	} else {
 #if USE_SENSOR_RC2417
@@ -1003,7 +1015,10 @@ void zcl_occupanceConfig_save(int init) {
 			|| occupancy_save.bed_confirm != zcl_occupAttr.bed_confirm
 			|| occupancy_save.bed_radar_only != zcl_occupAttr.bed_radar_only
 			|| occupancy_save.light_interval != zcl_occupAttr.light_interval
-			|| occupancy_save.light_on_occ != zcl_occupAttr.light_on_occ);
+			|| occupancy_save.light_on_occ != zcl_occupAttr.light_on_occ
+			|| occupancy_save.cal_status != zcl_occupAttr.cal_status
+			|| occupancy_save.cal_empty != zcl_occupAttr.cal_empty
+			|| occupancy_save.cal_occ != zcl_occupAttr.cal_occ);
 		if(zcl_occupAttr.light_interval && zcl_occupAttr.light_interval < 5) zcl_occupAttr.light_interval = 5;
 		if(zcl_occupAttr.light_on_occ) zcl_occupAttr.light_on_occ = 1;
 		if(zcl_occupAttr.radar_reset) zcl_occupAttr.radar_reset = 1;
@@ -1094,6 +1109,9 @@ void zcl_occupanceConfig_save(int init) {
 			occupancy_save.radar_reset = zcl_occupAttr.radar_reset;
 			occupancy_save.light_interval = zcl_occupAttr.light_interval;
 			occupancy_save.light_on_occ = zcl_occupAttr.light_on_occ;
+			occupancy_save.cal_status = zcl_occupAttr.cal_status;
+			occupancy_save.cal_empty = zcl_occupAttr.cal_empty;
+			occupancy_save.cal_occ = zcl_occupAttr.cal_occ;
 #endif
 			ret = nv_flashWriteNew(1, NV_MODULE_APP, NV_ITEM_APP_PIR_CFG,
 					sizeof(occupancy_save), (u8*)&occupancy_save);
