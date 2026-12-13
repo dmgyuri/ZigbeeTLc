@@ -292,7 +292,7 @@ static void pir_activity(u8 rising) {
 #define CAL_OBS_EMPTY_MS	2000
 #define CAL_OBS_OCC_MS		3000
 #define CAL_TICK_MS			20
-#define CAL_TH_MIN			2
+#define CAL_TH_MIN			1
 #define CAL_TH_MAX			99
 #define CAL_MARGIN_OK		6
 
@@ -353,6 +353,9 @@ static void cal_test(u8 th) {
 	s_cal.seen = 0;
 	s_cal.state = CAL_CFG;
 	s_cal.t_phase = clock_time();
+	/* progress again with every step: a report of the button press (occupancy) can arrive after the
+	 * first one and overwrite it in Tasmota (both shown as Humidity) */
+	cal_progress(s_cal.occ_phase ? 2 : 1);
 	sws_printf("CAL: %d ms, %s test %d\n", cal_ms(), s_cal.occ_phase ? "occ" : "empty", th);
 }
 
@@ -382,7 +385,6 @@ static int cal_next(void) {
 		zcl_occupAttr.cal_empty = s_cal.hi;
 		s_cal.occ_phase = 1;
 		s_cal.t_occ = cal_ms();
-		cal_progress(2);
 		s_cal.lo = s_cal.hi;
 		s_cal.hi = CAL_TH_MAX;
 		cal_test(s_cal.lo);	// already configured, but restarts settle
@@ -499,7 +501,6 @@ static void bed_cal_start(void) {
 	s_cal.lo = CAL_TH_MIN;
 	s_cal.hi = 64;	// first search range; widened to CAL_TH_MAX when needed
 	cal_led_start();
-	cal_progress(1);
 	cal_test((s_cal.lo + s_cal.hi) / 2);	// first test: complete configuration with fast timing
 	TL_ZB_TIMER_SCHEDULE(cal_timer_cb, NULL, CAL_TICK_MS);
 }
