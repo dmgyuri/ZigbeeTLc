@@ -280,13 +280,14 @@ static void pir_activity(u8 rising) {
  *  Occupied phase (LED breathes fast = lie down now): R1TH = E, wait until the radar reports presence,
  *    then binary search above E for the highest R1TH still seeing the person (O).
  *  No result within 2 min: failed, 10 fast blinks, settings unchanged.
- * Each step configures only the two thresholds, waits CAL_SETTLE_MS and watches OUT.
+ * Each step configures only the two thresholds, waits for the radar's "RUN" (back to tracking), then
+ * CAL_SETTLE_MS, and watches OUT.
  * Result R1TH = E + (O - E) / 3 (closer to the empty-bed limit: a still sleeper is weaker than someone
  * lying down), MR1TH = R1TH + 4; saved, reported in 0x511E (status), 0x511F (E), 0x5120 (O), 0x5102.
  */
 #define CAL_MAX_MS			120000
 #define CAL_LEAVE_MS		5000	// no observation before: the user walks out of the radar range
-#define CAL_SETTLE_MS		800
+#define CAL_SETTLE_MS		1000	// after "RUN"
 #define CAL_OBS_EMPTY_MS	2000
 #define CAL_OBS_OCC_MS		3000
 #define CAL_TICK_MS			20
@@ -343,6 +344,7 @@ static void cal_test(u8 th) {
 	rc2417_cal_set(th, (th + 4 > CAL_TH_MAX) ? CAL_TH_MAX : th + 4);
 	s_cal.seen = 0;
 	s_cal.state = CAL_CFG;
+	s_cal.t_phase = clock_time();
 	sws_printf("CAL: %d ms, %s test %d\n", cal_ms(), s_cal.occ_phase ? "occ" : "empty", th);
 }
 
@@ -430,8 +432,8 @@ static s32 cal_timer_cb(void *arg) {
 	cal_led_update(t);
 	int done = 0;
 	switch(s_cal.state) {
-	case CAL_CFG:
-		if(!rc2417_cfg_running()) {
+	case CAL_CFG:	// commands sent and "RUN" received (or no "RUN" within 8 s)
+		if(!rc2417_cfg_running() || clock_time_exceed(s_cal.t_phase, 8000 * 1000)) {
 			s_cal.state = CAL_SETTLE;
 			s_cal.t_phase = clock_time();
 		}
@@ -510,6 +512,14 @@ void bed_button_press(void) {
  */
 void task_pir(void) {
 	if(s_last_pir == 0xff) {	// first call
+#if USE_BLINK_LED
+		/* After power-on (battery inserted): battery state, 2.8 V = 1 blink .. 3.2 V = 4 blinks */
+		battery_detect(0);
+		u32 mv = measured_battery.mv;
+		u8 n = (mv >= 3200) ? 4 : (mv <= 2800) ? 1 : 1 + ((mv - 2800) * 3 + 200) / 400;
+		light_blink_stop();
+		light_blink_start(n, 300, 400);
+#endif
 #ifdef ZCL_ON_OFF
 		g_zcl_onOffAttrs.onOff = ZCL_ONOFF_STATUS_OFF;	// not the NV value: follows IN_BED
 #endif

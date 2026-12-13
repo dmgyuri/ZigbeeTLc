@@ -181,6 +181,11 @@ static void cfg_add(const char *cmd, u32 val, u16 post_ms) {
 /* Calibration (bed_logic.c): fast radar timing and test thresholds. The first configuration of a
  * calibration is complete, the next ones only change the zone 1 thresholds. */
 static u8 s_cal, s_cal_full, s_cal_th, s_cal_mth;
+/* The radar answers the first command with STOP (configuration mode) and only goes back to tracking
+ * with "RUN" some time after the last command (seen in the user's UART log 2026-12-13): during a
+ * calibration the UART stays on after the commands until "RUN" arrives (s_run_wait). */
+static u8 s_run_wait;
+static u32 s_run_w;
 #endif
 
 static void cfg_build(void) {
@@ -190,6 +195,7 @@ static void cfg_build(void) {
 		cfg_add("AT", RC2417_NO_VAL, 0);
 		cfg_add("AT+MR1TH=", s_cal_mth, 0);
 		cfg_add("AT+R1TH=", s_cal_th, 0);
+		cfg_add("AT+ONTH=", 1, 0);	// the full configuration ends with ONTH and is followed by RUN
 		return;
 	}
 #endif
@@ -283,6 +289,14 @@ static void cfg_next(u8 ok) {
 static void cfg_start(u8 restart);
 
 static void cfg_done(void) {
+#if USE_BED_LOGIC
+	if(s_cal) {	// keep the UART on: wait for "RUN"
+		s_run_wait = 1;
+		s_run_w = 0;
+		s_cfg.state = CFG_IDLE;
+		return;
+	}
+#endif
 	rc2417_uart_deinit();
 	if((s_cfg.silent || s_cfg.start_failed) && ++s_cfg.tries < CFG_TRIES) {
 		cfg_start(1);	// silent radar: power-cycle and configure again
@@ -311,6 +325,19 @@ static void cfg_begin(u8 restart) {
 
 /* Main loop: advance the configuration. Never blocks longer than one command string (~2 ms at 115200). */
 void rc2417_task(void) {
+#if USE_BED_LOGIC
+	if(s_run_wait && s_cfg.state == CFG_IDLE) {
+		int c;
+		while((c = rc2417_uart_getc()) >= 0) {
+			s_run_w = (s_run_w << 8) | (u8)c;
+			if((s_run_w & 0xffffff) == (('R' << 16) | ('U' << 8) | 'N')) {
+				s_run_wait = 0;
+				rc2417_uart_deinit();
+				break;
+			}
+		}
+	}
+#endif
 	if(s_cfg.state == CFG_IDLE)
 		return;
 	if(s_cfg.state == CFG_BANNER || s_cfg.state == CFG_REPLY) {
@@ -377,12 +404,17 @@ u8 rc2417_busy(void) {
 }
 
 #if USE_BED_LOGIC
+/* Calibration: configuration sent and the radar not yet back to tracking ("RUN") */
 u8 rc2417_cfg_running(void) {
-	return s_cfg.state != CFG_IDLE;
+	return s_cfg.state != CFG_IDLE || s_run_wait;
 }
 
 /* Calibration step: configure zone 1 thresholds (the first call also sets fast timing, HOLD 1 s) */
 void rc2417_cal_set(u8 th, u8 mth) {
+	if(s_run_wait) {
+		s_run_wait = 0;
+		rc2417_uart_deinit();
+	}
 	s_cal_full = !s_cal;
 	s_cal = 1;
 	s_cal_th = th;
@@ -392,6 +424,10 @@ void rc2417_cal_set(u8 th, u8 mth) {
 
 /* Calibration over: configure the radar from the settings again */
 void rc2417_cal_end(void) {
+	if(s_run_wait) {
+		s_run_wait = 0;
+		rc2417_uart_deinit();
+	}
 	s_cal = 0;
 	cfg_begin(0);
 }

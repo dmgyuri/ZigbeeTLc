@@ -41,8 +41,13 @@ Az On/Off cluster (0x0006) állapota = IN_BED (ON = ágyban, OFF = nincs ágyban
 - 0–5 mp: lépj ki a radar látóteréből (2 m-en kívülre), ilyenkor még nem mér.
 - Üres ágy fázis (LED lassan lélegzik, 3 mp-es ütem): megkeresi a legérzékenyebb R1TH-t, aminél a radar üreset jelez (E). Addig nem lép tovább, amíg a radar ténylegesen üreset nem jelentett.
 - Foglalt ágy fázis (LED gyorsan lélegzik, 1 mp-es ütem): ekkor feküdj be. Megvárja, amíg a radar E küszöbbel jelenlétet jelez, utána megkeresi a legkevésbé érzékeny R1TH-t, ami még érzékel (O). Maradj nyugton a végéig.
+- Minden próba után megvárja a radar „RUN” válaszát (újra mér), csak utána figyeli a kimenetet.
 - Eredmény: R1TH (0x5102) = E + (O − E)/3, MR1TH (0x5101) = R1TH + 4, elmentve és elküldve (0x511E–0x5120, 0x5102).
 - LED a végén: 1 hosszú villanás = jó, 2 = kicsi a különbség (alkalmazva, érdemes ellenőrizni), 10 gyors = 2 percen belül nem sikerült (régi értékek maradnak).
+
+## Elemállapot bekapcsoláskor
+
+Elem behelyezése után a LED az elemfeszültséget villogja: 3,2 V vagy több = 4 villanás (új elem), 2,8 V vagy kevesebb = 1 villanás (kimerült), közte arányosan. Párosítatlan eszközön a párosítási villogás felülírja.
 
 ## Gomb és párosítás
 
