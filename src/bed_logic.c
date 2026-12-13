@@ -294,6 +294,7 @@ static void pir_activity(u8 rising) {
 										// while 2 gave false presence in normal operation)
 #define CAL_EMPTY_MAX_MS	65000	// empty phase ends here with the best clean threshold so far
 #define CAL_OBS_OCC_MS		3000
+#define CAL_OCC_WIN_MS		2000	// occupied phase, waiting for the person: window of the presence share
 #define CAL_TICK_MS			20
 #define CAL_TH_MIN			1
 #define CAL_TH_MAX			99
@@ -312,6 +313,7 @@ static struct {
 	u8 empty_ok;	// a test at hi saw nothing in the empty bed
 	u8 occ_seen;	// occupied phase: the person was seen at E
 	u8 empty_wait;	// start: waiting for a quiet radar at CAL_TH_START
+	u8 occ_max;	// occupied phase, waiting at E: best presence share of a window, % (logged on failure)
 	u16 n_obs, n_high;	// OUT samples in the observation / high ones
 	u32 t_start, t_phase, t_occ;
 } s_cal;
@@ -455,6 +457,16 @@ static void cal_finish(u8 status) {
 		zcl_occupAttr.cal_occ = o;
 		status = (o >= e + CAL_MARGIN_OK) ? 1 : 2;
 	} else {
+		if(s_cal.occ_phase) {	// "o<best share %>": how close the person came to being seen at E
+			char b[6];
+			int n = 0;
+			b[n++] = 'o';
+			if(s_cal.occ_max >= 100) b[n++] = '1';
+			if(s_cal.occ_max >= 10) b[n++] = '0' + (s_cal.occ_max / 10) % 10;
+			b[n++] = '0' + s_cal.occ_max % 10;
+			b[n] = 0;
+			cal_log_add(b);
+		}
 		if(!s_cal.occ_phase)
 			zcl_occupAttr.cal_empty = 0;	// never empty
 		zcl_occupAttr.cal_occ = 0;
@@ -498,6 +510,7 @@ static s32 cal_timer_cb(void *arg) {
 				: (s_cal.occ_phase && s_cal.th == zcl_occupAttr.cal_empty && s_cal.lo == s_cal.th
 				&& s_cal.hi == CAL_TH_MAX) ? CAL_WAIT_OCC : CAL_OBS;
 			s_cal.n_high = 0;
+			s_cal.n_obs = 0;
 			s_cal.t_phase = clock_time();
 		}
 		break;
@@ -528,17 +541,25 @@ static s32 cal_timer_cb(void *arg) {
 			cal_test(CAL_TH_MAX);	// not quiet in 30 s: least sensitive threshold
 		}
 		break;
-	case CAL_WAIT_OCC:	// OUT high for 1 s in a row = the person is seen at E: search upwards
+	case CAL_WAIT_OCC:	/* presence at E: OUT high in >= CAL_SEEN_PCT of a 2 s window. Through the housing the
+		 * fast-timing OUT (HOLD 1 frame) only flickers: "1 s high in a row" never came (trace 2026-12-13 in
+		 * the box: "w19 22:0 13:0 8:0 | " and nothing for a minute). */
+		s_cal.n_obs++;
 		if(rc2417_read_out())
 			s_cal.n_high++;
-		else
+		if(s_cal.n_obs >= CAL_OCC_WIN_MS / CAL_TICK_MS) {
+			u32 pct = (u32)s_cal.n_high * 100 / s_cal.n_obs;
+			if(pct > s_cal.occ_max)
+				s_cal.occ_max = pct;
+			s_cal.n_obs = 0;
 			s_cal.n_high = 0;
-		if(s_cal.n_high >= 1000 / CAL_TICK_MS) {
-			sws_printf("CAL: %d ms, occupied\n", t);
-			s_cal.state = CAL_OBS;
-			s_cal.seen = 1;
-			s_cal.occ_seen = 1;
-			done = cal_next();
+			if(pct >= CAL_SEEN_PCT) {
+				sws_printf("CAL: %d ms, occupied\n", t);
+				s_cal.state = CAL_OBS;
+				s_cal.seen = 1;
+				s_cal.occ_seen = 1;
+				done = cal_next();
+			}
 		}
 		break;
 	case CAL_OBS:	// a short OUT pulse (radar restart, noise) is not presence: share of high samples
