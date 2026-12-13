@@ -283,13 +283,14 @@ static void pir_activity(u8 rising) {
  *  never empty) within 2 min: failed, 10 fast blinks, settings unchanged.
  * Each step configures only the two thresholds, waits for the radar's "RUN" (back to tracking), then
  * CAL_SETTLE_MS, and watches OUT.
- * Result R1TH = E + (O - E) / 3 (closer to the empty-bed limit: a still sleeper is weaker than someone
+ * Result R1TH = E + (O - E) / 4 (closer to the empty-bed limit: a still sleeper is weaker than someone
  * lying down), MR1TH = R1TH + 4; saved, reported in 0x511E (status), 0x511F (E), 0x5120 (O), 0x5102.
  */
 #define CAL_MAX_MS			120000
 #define CAL_LEAVE_MS		5000	// no observation before: the user walks out of the radar range
-#define CAL_SETTLE_MS		1000	// after "RUN"
-#define CAL_OBS_EMPTY_MS	2000
+#define CAL_SETTLE_MS		2000	// after "RUN": the radar reports a short presence after a restart
+#define CAL_SEEN_PCT		30		// presence = OUT high in at least this share of the observation
+#define CAL_OBS_EMPTY_MS	3000
 #define CAL_OBS_OCC_MS		3000
 #define CAL_TICK_MS			20
 #define CAL_TH_MIN			1
@@ -304,6 +305,7 @@ static struct {
 	u8 lo, hi, th, seen;
 	u8 empty_ok;	// a test at hi saw nothing in the empty bed
 	u8 occ_seen;	// occupied phase: the person was seen at E
+	u16 n_obs, n_high;	// OUT samples in the observation / high ones
 	u32 t_start, t_phase, t_occ;
 } s_cal;
 
@@ -352,6 +354,7 @@ static void cal_test(u8 th) {
 	// occupied phase: motion threshold = static one (lying down counts too)
 	rc2417_cal_set(th, s_cal.occ_phase ? th : ((th + 4 > CAL_TH_MAX) ? CAL_TH_MAX : th + 4));
 	s_cal.seen = 0;
+	s_cal.n_obs = s_cal.n_high = 0;
 	s_cal.state = CAL_CFG;
 	s_cal.t_phase = clock_time();
 	/* progress again with every step: a report of the button press (occupancy) can arrive after the
@@ -411,7 +414,7 @@ static void cal_finish(u8 status) {
 	u8 e = zcl_occupAttr.cal_empty;
 	u8 o = s_cal.lo;
 	if(status != 3) {
-		u8 r = e + (o - e) / 3;
+		u8 r = e + (o - e) / 4;	// close to the empty-bed limit: a sleeper is weak
 		if(r < e + 2 && e + 2 <= CAL_TH_MAX)
 			r = e + 2;
 		zcl_occupAttr.zone1_s_thres = r;
@@ -462,8 +465,12 @@ static s32 cal_timer_cb(void *arg) {
 			s_cal.t_phase = clock_time();
 		}
 		break;
-	case CAL_WAIT_OCC:
-		if(rc2417_read_out()) {	// the person is seen at E: search upwards
+	case CAL_WAIT_OCC:	// OUT high for 1 s in a row = the person is seen at E: search upwards
+		if(rc2417_read_out())
+			s_cal.n_high++;
+		else
+			s_cal.n_high = 0;
+		if(s_cal.n_high >= 1000 / CAL_TICK_MS) {
 			sws_printf("CAL: %d ms, occupied\n", t);
 			s_cal.state = CAL_OBS;
 			s_cal.seen = 1;
@@ -471,10 +478,13 @@ static s32 cal_timer_cb(void *arg) {
 			done = cal_next();
 		}
 		break;
-	case CAL_OBS:
+	case CAL_OBS:	// a short OUT pulse (radar restart, noise) is not presence: share of high samples
+		s_cal.n_obs++;
 		if(rc2417_read_out())
-			s_cal.seen = 1;
+			s_cal.n_high++;
 		if(clock_time_exceed(s_cal.t_phase, (s_cal.occ_phase ? CAL_OBS_OCC_MS : CAL_OBS_EMPTY_MS) * 1000)) {
+			if(s_cal.n_obs && (u32)s_cal.n_high * 100 >= (u32)s_cal.n_obs * CAL_SEEN_PCT)
+				s_cal.seen = 1;
 			sws_printf("CAL: %d -> %d\n", s_cal.th, s_cal.seen);
 			done = cal_next();
 		}
