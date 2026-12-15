@@ -51,6 +51,8 @@ enum {
 static ev_timer_event_t *s_quiet_timer;	// PIR quiet time (retriggered by every PIR edge)
 static ev_timer_event_t *s_hb_timer;	// heartbeat, only in IN_BED
 static ev_timer_event_t *s_meas_timer;	// settle / sample phase
+static ev_timer_event_t *s_leave_timer;	// IN_BED, radar OUT low: OFF_BED check when it expires
+static ev_timer_event_t *s_rejoin_timer;	// running after OFF_BED: presence -> immediate check
 static u8 s_meas;			// MEAS_*
 static u8 s_absent;			// consecutive checks without presence while IN_BED
 static u8 s_last_pir = 0xff;	// 0xff: first call
@@ -131,10 +133,22 @@ void bed_onoff_cmd(void) {
 #define onoff_update(b)
 #endif
 
+static s32 rejoin_timer_cb(void *arg) {
+	s_rejoin_timer = NULL;
+	return -1;
+}
+
 static void bed_set_state(u8 in_bed) {
 	if(s_in_bed == in_bed)
 		return;	// no change: no radio traffic
 	s_in_bed = in_bed;
+	timer_cancel(&s_leave_timer);
+	timer_cancel(&s_rejoin_timer);
+	/* OFF_BED from a sleeper the radar lost for a while: when it sees him again soon, IN_BED comes
+	 * back after one check instead of the quiet time (a sleeper's presence flickers, the quiet time
+	 * restarted with each gap: ~10 min OFF_BED at night, 2026-12-15) */
+	if(!in_bed && zcl_occupAttr.bed_rejoin)
+		s_rejoin_timer = TL_ZB_TIMER_SCHEDULE(rejoin_timer_cb, NULL, (u32)zcl_occupAttr.bed_rejoin * 60000);
 	occ_update();
 #if USE_BED_LIGHT
 	if(zcl_occupAttr.light_on_occ)
@@ -148,8 +162,8 @@ static void bed_set_state(u8 in_bed) {
  */
 static s32 hb_timer_cb(void *arg) {
 	s_hb_timer = NULL;
-	/* A pending quiet timer or a running check ends in a check, which re-arms the heartbeat. */
-	if(!s_quiet_timer && s_meas == MEAS_IDLE)
+	/* A pending quiet timer, leave timer or a running check ends in a check, which re-arms the heartbeat. */
+	if(!s_quiet_timer && !s_leave_timer && s_meas == MEAS_IDLE)
 		meas_start();
 	return -1;
 }
@@ -243,6 +257,14 @@ static void meas_task(void) {
 	default:
 		break;
 	}
+}
+
+/* IN_BED: radar OUT stayed low for bed_leave s */
+static s32 leave_timer_cb(void *arg) {
+	s_leave_timer = NULL;
+	if(s_in_bed && s_meas == MEAS_IDLE && !s_quiet_timer)
+		meas_start();
+	return -1;
 }
 
 /*******************************************************************
@@ -596,6 +618,7 @@ static void bed_cal_start(void) {
 	if(s_meas != MEAS_IDLE)
 		meas_stop();
 	timer_cancel(&s_quiet_timer);
+	timer_cancel(&s_leave_timer);
 	memset(&s_cal, 0, sizeof(s_cal));
 	zcl_occupAttr.cal_log[0] = 0;
 	s_cal.t_start = clock_time();
@@ -654,13 +677,21 @@ void task_pir(void) {
 	/* The radar runs all the time: when it stops seeing presence while IN_BED, check at once
 	 * instead of waiting for the heartbeat (leaving the bed can be quicker than the radar's hold). */
 	u8 out = rc2417_read_out();
-	if(s_last_out && !out && s_in_bed && s_meas == MEAS_IDLE && !s_quiet_timer)
-		meas_start();
+	if(s_last_out && !out && s_in_bed && s_meas == MEAS_IDLE && !s_quiet_timer && !s_leave_timer) {
+		/* a still sleeper drops out of the radar for a while: OUT must stay low bed_leave s first */
+		if(zcl_occupAttr.bed_leave)
+			s_leave_timer = TL_ZB_TIMER_SCHEDULE(leave_timer_cb, NULL, (u32)zcl_occupAttr.bed_leave * 1000);
+		else
+			meas_start();
+	} else if(out && s_leave_timer)
+		TL_ZB_TIMER_CANCEL(&s_leave_timer);	// seen again: still in bed
 	/* Radar-only (0x5115): OFF_BED and the radar starts seeing someone -> quiet timer, as a PIR edge would
 	 * (no LED, no abort); presence gone before it expires -> no check. IN_BED is then reached after
 	 * 'delay' s of continuous radar presence even without a PIR. */
 	if(zcl_occupAttr.bed_radar_only && !s_in_bed && s_meas == MEAS_IDLE) {
-		if(out && !s_last_out && !s_quiet_timer)
+		if(out && !s_last_out && s_rejoin_timer)
+			meas_start();	// just after OFF_BED: one check decides
+		else if(out && !s_last_out && !s_quiet_timer)
 			s_quiet_timer = TL_ZB_TIMER_SCHEDULE(quiet_timer_cb, NULL, quiet_ms());
 		else if(!out && s_last_out && s_quiet_timer && !(gpio_read(GPIO_PIR) ? PIR_ON : !PIR_ON))
 			TL_ZB_TIMER_CANCEL(&s_quiet_timer);

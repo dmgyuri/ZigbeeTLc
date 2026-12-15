@@ -41,6 +41,9 @@
 #define DEF_BED_SETTLE_SEC		0	// radar always on: no warm-up needed
 #define DEF_BED_SAMPLE_SEC		3	// seconds watching OUT
 #define DEF_BED_CONFIRM			1	// extra checks before IN_BED -> OFF_BED
+#define DEF_BED_LEAVE_SEC		120	// IN_BED: radar OUT low this long before the OFF_BED check (0x5127);
+									// a still sleeper drops out of the radar for a while (2026-12-15)
+#define DEF_BED_REJOIN_MIN		15	// after OFF_BED: radar presence -> check at once for this long (0x5128)
 #define DEF_BED_RADAR_ONLY		1	// radar presence starts the quiet timer too: works without the PIR
 #define DEF_BED_RADAR_HOLD_SEC	10	// AT+HOLD: radar OUT falls 10 s after the last detection (0x5118)
 #define DEF_RADAR_FTIME			500	// AT+FTIME ms, stock value (0x5116)

@@ -84,6 +84,8 @@ Elem behelyezése után a LED az elemfeszültséget villogja: 3,2 V vagy több =
 | 0x5124 | uint8 | AT+CFAR (kísérleti, a parancsnév a radar bekapcsolási listájából kikövetkeztetve), 0 = nem küldi | 0 |
 | 0x5125 | uint8 | AT+NMF (kísérleti, ugyanígy), 0 = nem küldi | 0 |
 | 0x5126 | char string | kalibrációs napló: „w<mp>” = mikor lett csendes a radar, utána lépésenként „küszöb:%”, „|” után a foglalt rész | – |
+| 0x5127 | uint16 | IN_BED-ben a radar kimenetének ennyi mp-ig folyamatosan alacsonynak kell lennie, mielőtt az OFF_BED-ellenőrzés indul (mozdulatlan alvót a radar időnként elveszít) | 120 |
+| 0x5128 | uint8 | OFF_BED után ennyi percig a radar jelenléte azonnal ellenőrzést indít (nincs 60 mp-es csendidő), így egy tévesen kiesett alvó gyorsan visszakerül IN_BED-be; 0 = ki | 15 |
 | 0x5114 | bool | diagnosztika: 0x0000 bit1 = PIR, bit2 = radar OUT élőben (nem mentődik) | 0 |
 
 Tasmota példák (a `0x1234` helyére az eszköz címe vagy neve kerül):
