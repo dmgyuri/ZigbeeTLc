@@ -44,7 +44,7 @@
 #define DEF_BED_RADAR_ONLY		1	// radar presence starts the quiet timer too: works without the PIR
 #define DEF_BED_RADAR_HOLD_SEC	10	// AT+HOLD: radar OUT falls 10 s after the last detection (0x5118)
 #define DEF_RADAR_FTIME			500	// AT+FTIME ms, stock value (0x5116)
-#define DEF_RADAR_STIME			200	// AT+STIME ms, stock value (0x5117)
+#define DEF_RADAR_STIME			1000	// AT+STIME ms (0x5117): empty-room scan period; stock 200 ms = ~5x current in an empty room, 1000 tested OK 2026-12-15
 #define DEF_RADAR_R1			0	// AT+R1 cm, 0 = not sent: radar default (0x5119)
 #define DEF_RADAR_ONTH			1	// AT+ONTH, stock value (0x511A)
 #define DEF_RADAR_RESET			0	// AT+RESET at the end: off, not in the stock firmware (0x511B)

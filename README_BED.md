@@ -70,7 +70,7 @@ Elem behelyezése után a LED az elemfeszültséget villogja: 3,2 V vagy több =
 | 0x5113 | uint8 | extra megerősítő mérés OFF_BED előtt (0..5) | 1 |
 | 0x5115 | bool | csak radar: a radar jelenléte is indítja a csendidőt, PIR nélkül is működik | 1 |
 | 0x5116 | uint16 | AT+FTIME, ms (0 = alap) | 500 |
-| 0x5117 | uint16 | AT+STIME, ms (0 = alap) | 200 |
+| 0x5117 | uint16 | AT+STIME, ms (0 = alap) | 1000 (gyári: 200; üres szobában 1000 ms ~ötödére csökkenti a radar áramát) |
 | 0x5118 | uint16 | AT+HOLD, mp (0 = alap) | 10 |
 | 0x5119 | uint16 | AT+R1, cm (zóna 1 határa; 0 = nem küldi) | 0 |
 | 0x511A | uint8 | AT+ONTH (0 = alap) | 1 |
