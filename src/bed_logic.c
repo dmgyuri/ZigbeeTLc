@@ -321,7 +321,7 @@ static void pir_activity(u8 rising) {
 #define CAL_TH_MIN			1
 #define CAL_TH_MAX			99
 #define CAL_MARGIN_OK		6
-#define CAL_R_MAX			19	// least sensitive R1TH of the stock firmware
+#define CAL_R_MAX			12	// R1TH 12 / MR1TH 14 detect a still sleeper; calibrated 14/18 lost him at night (2026-12-17)
 
 enum { CAL_IDLE = 0, CAL_CFG, CAL_SETTLE, CAL_OBS, CAL_WAIT_OCC, CAL_WAIT_EMPTY };
 #define CAL_EMPTY_QUIET_MS	3000	// start: OUT low this long at the start threshold = room empty, radar settled
@@ -475,7 +475,7 @@ static void cal_finish(u8 status) {
 		if(r > CAL_R_MAX)
 			r = CAL_R_MAX;
 		zcl_occupAttr.zone1_s_thres = r;
-		zcl_occupAttr.zone1_m_thres = r + r / 3;
+		zcl_occupAttr.zone1_m_thres = r + (r + 5) / 6;	// 12 -> 14, as the working default
 		zcl_occupAttr.cal_occ = o;
 		status = (o >= e + CAL_MARGIN_OK) ? 1 : 2;
 	} else {
