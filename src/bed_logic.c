@@ -95,6 +95,7 @@ static void occ_update(void) {
 }
 
 static void bed_send_attr(u16 cluster, u16 attr);
+static void state_send(void);
 
 /* Reporting entry for this attribute: with on_change it counts when it reports changes,
  * else only when a button press makes it report (minInterval > 0, see app_set_thb_report) */
@@ -138,6 +139,72 @@ static s32 rejoin_timer_cb(void *arg) {
 	return -1;
 }
 
+/*******************************************************************
+ * Bed state delivery: Occupancy (0x0406/0x0000) and On/Off are sent directly, acknowledged
+ * (APS ack, the stack retries ~3x). If that still fails (weak link), the current state is sent
+ * again every STATE_RETRY_MS, at most STATE_RETRY_MAX times. The reporting table would send
+ * the same unacknowledged: its entries are marked as sent.
+ */
+#define STATE_RETRY_MS		15000
+#define STATE_RETRY_MAX		8	// ~2 min
+static ev_timer_event_t *s_state_retry_timer;
+static u8 s_state_retries;
+static u8 s_state_pending;	// 1 = a state send is waiting for its confirms
+
+/* Reporting entries of this attribute: value counts as reported (no second, unacknowledged copy) */
+static void rep_mark_sent(u16 cluster, u16 attr) {
+	zclAttrInfo_t *a = zcl_findAttribute(SENSOR_DEVICE_ENDPOINT, cluster, attr);
+	if(!a)
+		return;
+	u8 len = zcl_getAttrSize(a->type, a->data);
+	if(len > REPORTABLE_CHANGE_MAX_ANALOG_SIZE)
+		len = REPORTABLE_CHANGE_MAX_ANALOG_SIZE;
+	for(int i = 0; i < ZCL_REPORTING_TABLE_NUM; i++) {
+		reportCfgInfo_t *e = &reportingTab.reportCfgInfo[i];
+		if(e->used && e->clusterID == cluster && e->attrID == attr && e->endPoint == SENSOR_DEVICE_ENDPOINT)
+			memcpy(e->prevData, a->data, len);
+	}
+}
+
+static void state_send(void) {
+	if(!zb_isDeviceJoinedNwk() || g_sensorAppCtx.linkDown)
+		return;	// after the rejoin the reporting table / button sends it
+	s_state_pending = 1;
+	bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, ZCL_ATTRID_OCCUPANCY);
+	rep_mark_sent(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, ZCL_ATTRID_OCCUPANCY);
+#ifdef ZCL_ON_OFF
+	bed_send_attr(ZCL_CLUSTER_GEN_ON_OFF, ZCL_ATTRID_ONOFF);
+	rep_mark_sent(ZCL_CLUSTER_GEN_ON_OFF, ZCL_ATTRID_ONOFF);
+#endif
+}
+
+static s32 state_retry_cb(void *arg) {
+	s_state_retry_timer = NULL;
+	state_send();
+	return -1;
+}
+
+/* APS data confirm of endpoint 1 (zcl_appCb.c): a bed state frame that got no ack -> send again */
+void bed_aps_cnf(u16 cluster, u8 status) {
+	if(cluster != ZCL_CLUSTER_MS_OCCUPANCY_SENSING
+#ifdef ZCL_ON_OFF
+		&& cluster != ZCL_CLUSTER_GEN_ON_OFF
+#endif
+		)
+		return;
+	if(status == APS_STATUS_SUCCESS || !s_state_pending)
+		return;
+	sws_printf("bed: state not acked %04x:%02x\n", cluster, status);
+	if(s_state_retry_timer)
+		return;	// one resend covers both frames
+	if(s_state_retries >= STATE_RETRY_MAX) {
+		s_state_pending = 0;
+		return;
+	}
+	s_state_retries++;
+	s_state_retry_timer = TL_ZB_TIMER_SCHEDULE(state_retry_cb, NULL, STATE_RETRY_MS);
+}
+
 static void bed_set_state(u8 in_bed) {
 	if(s_in_bed == in_bed)
 		return;	// no change: no radio traffic
@@ -154,7 +221,11 @@ static void bed_set_state(u8 in_bed) {
 	if(zcl_occupAttr.light_on_occ)
 		light_measure_send(1);	// goes out with the new bed state
 #endif
-	onoff_update(0);	// On/Off attribute (Tasmota "Power") follows IN_BED
+#ifdef ZCL_ON_OFF
+	g_zcl_onOffAttrs.onOff = in_bed ? ZCL_ONOFF_STATUS_ON : ZCL_ONOFF_STATUS_OFF;	// Tasmota "Power"
+#endif
+	s_state_retries = 0;
+	state_send();
 }
 
 /*******************************************************************
@@ -739,6 +810,7 @@ static void bed_send_attr(u16 cluster, u16 attr) {
 	epInfo_t dst;
 	TL_SETSTRUCTCONTENT(dst, 0);
 	dst.profileId = HA_PROFILE_ID;
+	dst.txOptions = APS_TX_OPT_ACK_TX;	// acknowledged: the stack retries, a final failure -> bed_aps_cnf()
 	if(zb_bindingTblSearched(cluster, SENSOR_DEVICE_ENDPOINT)) {
 		dst.dstAddrMode = APS_DSTADDR_EP_NOTPRESETNT;
 	} else {

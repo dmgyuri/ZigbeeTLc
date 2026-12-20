@@ -16,6 +16,7 @@ void task_pir(void);			// main loop: PIR edges, measurement phases (replaces sen
 void bed_cfg_changed(void);		// a bed setting was written
 void bed_button_report(void);
 void bed_onoff_cmd(void);
+void bed_aps_cnf(u16 cluster, u8 status);	// APS data confirm of endpoint 1
 void bed_cfg_report(u32 ms);	// send all 0x0406 settings 'ms' from now
 void bed_button_press(void);	// every button press: 3 short ones start the radar calibration		// On/Off command received: answer with the bed state	// button press: send the occupancy attribute, also without a reporting setup
 

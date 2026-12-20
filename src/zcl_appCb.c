@@ -1001,6 +1001,10 @@ void taskRetryOnOff(void) {
  */
 void afTestOnOffCb(void *arg) {
 	apsdeDataConf_t *pApsDataCnf = (apsdeDataConf_t *)arg;
+#if USE_BED_LOGIC
+	if(pApsDataCnf->srcEndpoint == SENSOR_DEVICE_ENDPOINT)
+		bed_aps_cnf(pApsDataCnf->clusterId, pApsDataCnf->status);
+#endif
 	if(zb_isDeviceJoinedNwk()
 		&& pApsDataCnf->clusterId == ZCL_CLUSTER_GEN_ON_OFF) {
 	    for (int j = 0; j < APS_BINDING_TABLE_NUM; j++) {

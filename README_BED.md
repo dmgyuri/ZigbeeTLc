@@ -98,6 +98,10 @@ ZbSend {"Device":"0x1234","Read":{"0406/0000":1}}
 ZbBind {"Device":"0x1234","Cluster":"0x0406"}
 ```
 
+### Ágyállapot nyugtázva (v0143-tól)
+
+IN_BED/OFF_BED változáskor az Occupancy (0x0406/0x0000) és az On/Off közvetlenül, APS-nyugtázással megy ki (a stack kb. 3-szor ismétel). Ha így sem jön nyugta, az eszköz 15 mp-enként újraküldi az aktuális állapotot, legfeljebb 8-szor (kb. 2 percig). A riporttábla ugyanezt nem küldi el még egyszer nyugtázás nélkül.
+
 ### Beállítások olvasása és írása (v0142-től)
 
 Az eszköz alszik, és csak 20 mp-enként kérdezi le a szülőjét (koordinátor vagy router), a szülő viszont csak néhány másodpercig tartja meg a neki szóló üzenetet. Ezért egy magában kiadott Read vagy Write többnyire elvész. Helyette:
