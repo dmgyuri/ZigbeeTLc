@@ -84,7 +84,7 @@ Elem behelyezése után a LED az elemfeszültséget villogja: 3,2 V vagy több =
 | 0x5124 | uint8 | AT+CFAR (kísérleti, a parancsnév a radar bekapcsolási listájából kikövetkeztetve), 0 = nem küldi | 0 |
 | 0x5125 | uint8 | AT+NMF (kísérleti, ugyanígy), 0 = nem küldi | 0 |
 | 0x5126 | char string | kalibrációs napló: „w<mp>” = mikor lett csendes a radar, utána lépésenként „küszöb:%”, „|” után a foglalt rész | – |
-| 0x5127 | uint16 | IN_BED-ben a radar kimenetének ennyi mp-ig folyamatosan alacsonynak kell lennie, mielőtt az OFF_BED-ellenőrzés indul (mozdulatlan alvót a radar időnként elveszít) | 120 |
+| 0x5127 | uint16 | IN_BED-ben a radar kimenetének ennyi mp-ig folyamatosan alacsonynak kell lennie, mielőtt az OFF_BED-ellenőrzés indul (mozdulatlan alvót a radar időnként elveszít) | 30 |
 | 0x5128 | uint8 | OFF_BED után ennyi percig a radar jelenléte azonnal ellenőrzést indít (nincs 60 mp-es csendidő), így egy tévesen kiesett alvó gyorsan visszakerül IN_BED-be; 0 = ki | 15 |
 | 0x5114 | bool | diagnosztika: 0x0000 bit1 = PIR, bit2 = radar OUT élőben (nem mentődik) | 0 |
 
@@ -97,6 +97,10 @@ ZbSend {"Device":"0x1234","Write":{"0406/5109%10":1}}    # LED villog PIR-re (te
 ZbSend {"Device":"0x1234","Read":{"0406/0000":1}}
 ZbBind {"Device":"0x1234","Cluster":"0x0406"}
 ```
+
+### Alapértékek minden flashelés után (v0144-től)
+
+Minden új firmware-build az első indításkor a táblázat alapértékeivel indul, a korábban beírt beállításokat (és a kalibráció eredményét) nem veszi át. A Zigbee-párosítás megmarad. Ugyanazon a builden belül a beírt értékek elemcsere után is megmaradnak.
 
 ### Ágyállapot nyugtázva (v0143-tól)
 

@@ -268,6 +268,7 @@ typedef struct {
 	u8 radar_nmf;
 	u16 bed_leave;		// added later
 	u8 bed_rejoin;
+	u32 fw_stamp;		// build stamp: another firmware build -> all defaults (new flash = defaults)
 #endif
 } zcl_occupancy_save_t;
 

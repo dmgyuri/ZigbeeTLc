@@ -871,6 +871,18 @@ void zcl_illuminanceConfig_save(int init) {
 #endif // ZCL_ILLUMINANCE_LEVEL_SENSING
 
 #ifdef ZCL_OCCUPANCY_SENSING
+#if USE_BED_LOGIC
+/* Build stamp (compile date and time of this file): settings saved by another build are not used,
+ * so every newly flashed firmware starts with the defaults below (user request 2026-12-20) */
+static u32 bed_fw_stamp(void) {
+	const char *s = __DATE__ " " __TIME__;
+	u32 h = 2166136261u;
+	while(*s)
+		h = (h ^ (u8)*s++) * 16777619u;
+	return h;
+}
+#endif
+
 void zcl_occupanceConfig_save(int init) {
 	zcl_occupancy_save_t occupancy_save;
 	u16 old_len = 0;
@@ -911,6 +923,7 @@ void zcl_occupanceConfig_save(int init) {
 	occupancy_save.radar_cfar = occupancy_save.radar_nmf = 0;
 	occupancy_save.bed_leave = DEF_BED_LEAVE_SEC;
 	occupancy_save.bed_rejoin = DEF_BED_REJOIN_MIN;
+	occupancy_save.fw_stamp = 0;
 #endif
 	if(nv_flashSingleItemSizeGet(NV_MODULE_APP, NV_ITEM_APP_PIR_CFG, &old_len) == NV_SUCC) {
 		if(old_len == sizeof(occupancy_save)
@@ -937,6 +950,10 @@ void zcl_occupanceConfig_save(int init) {
 	}
 	nv_sts_t ret = nv_flashReadNew(1, NV_MODULE_APP,  NV_ITEM_APP_PIR_CFG,
 			len, (u8*)&occupancy_save);
+#if USE_BED_LOGIC
+	if(ret == NV_SUCC && occupancy_save.fw_stamp != bed_fw_stamp())
+		ret = NV_ITEM_NOT_FOUND;	// saved by another firmware build (or an older layout): defaults
+#endif
 	if(ret != NV_SUCC) {
 		occupancy_save.delay = DEF_OCCUPANCY_DELAY;
 #if USE_SENSOR_XBR818 || USE_SENSOR_RC2417
@@ -1148,6 +1165,7 @@ void zcl_occupanceConfig_save(int init) {
 			occupancy_save.radar_nmf = zcl_occupAttr.radar_nmf;
 			occupancy_save.bed_leave = zcl_occupAttr.bed_leave;
 			occupancy_save.bed_rejoin = zcl_occupAttr.bed_rejoin;
+			occupancy_save.fw_stamp = bed_fw_stamp();
 #endif
 			ret = nv_flashWriteNew(1, NV_MODULE_APP, NV_ITEM_APP_PIR_CFG,
 					sizeof(occupancy_save), (u8*)&occupancy_save);
