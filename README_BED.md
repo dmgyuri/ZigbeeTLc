@@ -72,7 +72,7 @@ Elem behelyezése után a LED az elemfeszültséget villogja: 3,2 V vagy több =
 | 0x5116 | uint16 | AT+FTIME, ms (0 = alap) | 500 |
 | 0x5117 | uint16 | AT+STIME, ms (0 = alap) | 1000 (gyári: 200; üres szobában 1000 ms ~ötödére csökkenti a radar áramát) |
 | 0x5118 | uint16 | AT+HOLD, mp (0 = alap) | 10 |
-| 0x5119 | uint16 | AT+R1, cm (zóna 1 határa, a 2–3. zóna 99-es küszöbbel ki van kapcsolva, így ez a távolsághatár; 0 = nem küldi) | 250 |
+| 0x5119 | uint16 | AT+R1 (zóna 1 határa; 0 = nem küldi). Mértékegysége nem ismert: 250-nel (v0145) az eszköz nem érzékelt; csak teszthez, a 0x512C-vel együtt | 0 |
 | 0x511A | uint8 | AT+ONTH (0 = alap) | 1 |
 | 0x511B | bool | AT+RESET a konfiguráció végén (a gyári fw nem küldi, nem ellenőrzött) | 0 |
 | 0x511C | uint16 | fényérzékelő (16-os láb, PB6) mérési periódusa, mp (0 = ki, min. 5); küldés csak 10 %-nál nagyobb változásnál | 600 |
