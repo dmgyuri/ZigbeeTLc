@@ -43,7 +43,7 @@
 #define DEF_BED_CONFIRM			1	// extra checks before IN_BED -> OFF_BED
 #define DEF_BED_LEAVE_SEC		30	// IN_BED: radar OUT low this long before the OFF_BED check (0x5127);
 									// a still sleeper drops out of the radar for a while (2026-12-15)
-#define DEF_VERIFY_MIN			10	// min (0x5129): OFF_BED only after 10 min without confirmed presence at verify thresholds
+#define DEF_VERIFY_MIN			2	// min (0x5129): OFF_BED only after 2 min without confirmed presence at verify thresholds
 #define DEF_VERIFY_TH_AUTO		0	// 0x512A: 0 = calibration empty value + 1, uncalibrated DEF_VERIFY_TH
 #define DEF_VERIFY_TH			9	// R1TH while verifying, uncalibrated unit (0x50F6: empty-bed limit 8)
 #define DEF_VERIFY_HITS			5	// 0x512B: OUT high in 5 of the 1 s samples of 30 s = presence

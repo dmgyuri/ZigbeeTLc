@@ -252,9 +252,8 @@ static void hb_arm(void) {
  * thresholds (0x512A, auto = calibration empty-bed limit + 1, else DEF_VERIFY_TH; MR1TH 2 higher),
  * a fast empty-room scan (STIME 200 ms) and a short hold, so OUT follows single detections.
  * OUT is sampled every second; presence = OUT high in at least 0x512B samples of the last 30 s
- * (a single noise blip is one or two samples). Presence restarts the window, the sensitive settings
- * stay while IN_BED (the extra current flows only while the radar sees nobody). OFF_BED after
- * 0x5129 min without presence, then the normal settings come back.
+ * (a single noise blip is one or two samples). Presence ends the verification: IN_BED kept, normal
+ * settings and checks again. OFF_BED after 0x5129 min without presence, then the normal settings too.
  */
 #define VERIFY_TICK_MS		1000
 #define VERIFY_SKIP_MS		4000	// after (re)configuration: the radar reports a short presence after a restart
@@ -320,10 +319,14 @@ static s32 verify_timer_cb(void *arg) {
 	}
 	s_verify_hits = (s_verify_hits << 1) | (rc2417_read_out() ? 1 : 0);
 	if(popcount30(s_verify_hits) >= (zcl_occupAttr.verify_hits ? zcl_occupAttr.verify_hits : DEF_VERIFY_HITS)) {
-		s_verify_hits = 0;
-		s_verify_left = (u16)zcl_occupAttr.verify_min * 60;	// presence: still in bed, window restarts
+		/* presence: still in bed; sensitive mode only for the window (user 2026-12-20): normal
+		 * settings and checks again, a new drop-out starts a new verification */
 		sws_puts("bed: verify presence\n");
-		return 0;
+		s_verify_timer = NULL;
+		verify_stop();
+		if(s_in_bed)
+			hb_arm();
+		return -1;
 	}
 	if(s_verify_left > VERIFY_TICK_MS / 1000) {
 		s_verify_left -= VERIFY_TICK_MS / 1000;
