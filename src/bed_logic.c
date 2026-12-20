@@ -832,6 +832,68 @@ static void light_arm(void) {
 }
 #endif
 
+/*******************************************************************
+ * Settings report: all settings of cluster 0x0406 in a few report frames, so the coordinator
+ * sees them without a Read (a sleepy end device answers a Read only if it polls within the
+ * parent's buffer time). Sent ~1 s after the last write to 0x0406 and 2 s after a button press.
+ */
+static const u16 cfg_frame1[] = { 0x5101, 0x5102, 0x5107, 0x5108, 0x5116, 0x5117, 0x5118, 0x5119, 0x511A, 0x5124, 0x5125, 0 };
+static const u16 cfg_frame2[] = { ZCL_ATTRID_PIR_OCCU2UNOCCU_DELAY, 0x5110, 0x5111, 0x5112, 0x5113, 0x5114, 0x5115, 0x5127, 0x5128, 0 };
+static const u16 cfg_frame3[] = { 0x511C, 0x511D, 0x511E, 0x511F, 0x5120, 0 };
+static const u16 * const cfg_frames[] = { cfg_frame1, cfg_frame2, cfg_frame3 };
+#define CFG_FRAMES	(sizeof(cfg_frames) / sizeof(cfg_frames[0]))
+#define CFG_FRAME_MAX	12
+static ev_timer_event_t *s_cfg_timer;
+static u8 s_cfg_frame;
+
+static void cfg_send_frame(const u16 *ids) {
+	struct {
+		u8 numAttr;
+		zclReport_t attr[CFG_FRAME_MAX];
+	} rep;
+	rep.numAttr = 0;
+	for(; *ids && rep.numAttr < CFG_FRAME_MAX; ids++) {
+		zclAttrInfo_t *a = zcl_findAttribute(SENSOR_DEVICE_ENDPOINT, ZCL_CLUSTER_MS_OCCUPANCY_SENSING, *ids);
+		if(!a)
+			continue;
+		rep.attr[rep.numAttr].attrID = a->id;
+		rep.attr[rep.numAttr].dataType = a->type;
+		rep.attr[rep.numAttr].attrData = a->data;
+		rep.numAttr++;
+	}
+	if(!rep.numAttr)
+		return;
+	epInfo_t dst;
+	TL_SETSTRUCTCONTENT(dst, 0);
+	dst.profileId = HA_PROFILE_ID;
+	dst.txOptions = APS_TX_OPT_ACK_TX;	// weak link: APS retries
+	dst.dstAddrMode = APS_SHORT_DSTADDR_WITHEP;	// always the coordinator (settings are not bound data)
+	dst.dstAddr.shortAddr = 0x0000;
+	dst.dstEp = 1;
+	zcl_sendReportAttrsCmd(SENSOR_DEVICE_ENDPOINT, &dst, TRUE, ZCL_FRAME_SERVER_CLIENT_DIR,
+		ZCL_CLUSTER_MS_OCCUPANCY_SENSING, (zclReportCmd_t *)&rep);
+}
+
+static s32 cfg_timer_cb(void *arg) {
+	if(!zb_isDeviceJoinedNwk() || g_sensorAppCtx.linkDown || s_cfg_frame >= CFG_FRAMES) {
+		s_cfg_timer = NULL;
+		return -1;
+	}
+	cfg_send_frame(cfg_frames[s_cfg_frame++]);
+	if(s_cfg_frame >= CFG_FRAMES) {
+		s_cfg_timer = NULL;
+		return -1;
+	}
+	return 400;	// next frame: one at a time through the parent
+}
+
+/* Send all settings 'ms' from now (a new call restarts the wait: several writes = one report) */
+void bed_cfg_report(u32 ms) {
+	timer_cancel(&s_cfg_timer);
+	s_cfg_frame = 0;
+	s_cfg_timer = TL_ZB_TIMER_SCHEDULE(cfg_timer_cb, NULL, ms);
+}
+
 /* Button press: report occupancy. app_set_thb_report() covers only reporting entries with
  * minInterval > 0 (minInterval 0 = on change only), and a freshly paired device may have none:
  * send it here then, to the binding if there is one, else to the coordinator. */
@@ -842,6 +904,7 @@ void bed_button_report(void) {
 	light_measure_send(1);	// button: always sent
 #endif
 	onoff_update(1);
+	bed_cfg_report(2000);	// settings too, after the presses (3 presses = calibration)
 	if(has_report(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, ZCL_ATTRID_OCCUPANCY, 0))
 		return;	// app_set_thb_report() sends it
 	bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, ZCL_ATTRID_OCCUPANCY);

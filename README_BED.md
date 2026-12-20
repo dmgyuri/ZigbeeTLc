@@ -98,6 +98,14 @@ ZbSend {"Device":"0x1234","Read":{"0406/0000":1}}
 ZbBind {"Device":"0x1234","Cluster":"0x0406"}
 ```
 
+### Beállítások olvasása és írása (v0142-től)
+
+Az eszköz alszik, és csak 20 mp-enként kérdezi le a szülőjét (koordinátor vagy router), a szülő viszont csak néhány másodpercig tartja meg a neki szóló üzenetet. Ezért egy magában kiadott Read vagy Write többnyire elvész. Helyette:
+
+1. Nyomd meg röviden a gombot. Utána 60 mp-ig másodpercenként kérdez le az eszköz, ilyenkor a Read és a Write megbízhatóan célba ér. Minden beérkező parancs további 30 mp-cel hosszabbítja ezt az ablakot.
+2. A gombnyomás után 2 mp-cel az eszköz magától elküldi az összes beállítást három riportban (0x5101, 0x5102, TRITH, radar-időzítések, CFAR/NMF; 0x0010, 0x5110–0x5115, 0x5127, 0x5128; fény és kalibráció). Tasmotában ezek a ZbReceived sorokban `"0406/5102":12` formában látszanak, Read nélkül.
+3. Bármely 0x0406-os Write után 1 mp-cel ugyanez a riport újra elmegy, így látszik, hogy az írás tényleg tárolódott.
+
 A radar-paraméterek (0x5101–0x5106, 0x5116–0x511B, TRITH) írása után 3 mp-cel a firmware újraküldi a teljes AT-konfigurációt a radarnak (a soros vonalon, 17-es láb, látszik a válasz: OK vagy hiba).
 
 ## Build (Linux)
