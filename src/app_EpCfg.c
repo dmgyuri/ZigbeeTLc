@@ -569,6 +569,11 @@ const zclAttrInfo_t dhum_attrTbl[] =
 #define ZCL_ATTRID_RADAR_NMF			0x5125	// UINT8, AT+NMF (experimental), 0 = not sent
 #define ZCL_ATTRID_BED_LEAVE			0x5127	// UINT16, s: radar OUT low this long in IN_BED before the OFF check
 #define ZCL_ATTRID_BED_REJOIN			0x5128	// UINT8, min after OFF_BED: presence -> immediate check, 0 = off
+#define ZCL_ATTRID_VERIFY_MIN			0x5129	// UINT8, min: OFF_BED verification window, 0 = off
+#define ZCL_ATTRID_VERIFY_TH			0x512A	// UINT8, R1TH while verifying, 0 = auto
+#define ZCL_ATTRID_VERIFY_HITS			0x512B	// UINT8, 1 s samples with OUT high within 30 s = presence
+#define ZCL_ATTRID_RADAR_R1_ACK			0x512C	// UINT8, AT+R1 reply: 0 not sent, 1 OK, 2 no OK (read only)
+#define ZCL_ATTRID_VERIFY_STATE			0x512D	// UINT8, verification running (read only, sent on change)
 #endif
 
 zcl_occupancyAttr_t zcl_occupAttr = {
@@ -604,6 +609,9 @@ zcl_occupancyAttr_t zcl_occupAttr = {
 	.bed_radar_only	= DEF_BED_RADAR_ONLY,
 	.bed_leave		= DEF_BED_LEAVE_SEC,
 	.bed_rejoin		= DEF_BED_REJOIN_MIN,
+	.verify_min		= DEF_VERIFY_MIN,
+	.verify_th		= DEF_VERIFY_TH_AUTO,
+	.verify_hits	= DEF_VERIFY_HITS,
 	.radar_ftime	= DEF_RADAR_FTIME,
 	.radar_stime	= DEF_RADAR_STIME,
 	.radar_hold		= DEF_BED_RADAR_HOLD_SEC,
@@ -660,6 +668,11 @@ const zclAttrInfo_t occupancy_attrTbl[] = {
 	{ ZCL_ATTRID_RADAR_NMF,            ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.radar_nmf},
 	{ ZCL_ATTRID_BED_LEAVE,            ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.bed_leave},
 	{ ZCL_ATTRID_BED_REJOIN,           ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.bed_rejoin},
+	{ ZCL_ATTRID_VERIFY_MIN,           ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.verify_min},
+	{ ZCL_ATTRID_VERIFY_TH,            ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.verify_th},
+	{ ZCL_ATTRID_VERIFY_HITS,          ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.verify_hits},
+	{ ZCL_ATTRID_RADAR_R1_ACK,         ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.radar_r1_ack},
+	{ ZCL_ATTRID_VERIFY_STATE,         ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.verify_state},
 #endif
 	{ ZCL_ATTRID_GLOBAL_CLUSTER_REVISION, ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ,  (u8*)&zcl_attr_global_clusterRevision},
 };
@@ -923,6 +936,9 @@ void zcl_occupanceConfig_save(int init) {
 	occupancy_save.radar_cfar = occupancy_save.radar_nmf = 0;
 	occupancy_save.bed_leave = DEF_BED_LEAVE_SEC;
 	occupancy_save.bed_rejoin = DEF_BED_REJOIN_MIN;
+	occupancy_save.verify_min = DEF_VERIFY_MIN;
+	occupancy_save.verify_th = DEF_VERIFY_TH_AUTO;
+	occupancy_save.verify_hits = DEF_VERIFY_HITS;
 	occupancy_save.fw_stamp = 0;
 #endif
 	if(nv_flashSingleItemSizeGet(NV_MODULE_APP, NV_ITEM_APP_PIR_CFG, &old_len) == NV_SUCC) {
@@ -990,6 +1006,9 @@ void zcl_occupanceConfig_save(int init) {
 		occupancy_save.radar_cfar = occupancy_save.radar_nmf = 0;
 		occupancy_save.bed_leave = DEF_BED_LEAVE_SEC;
 		occupancy_save.bed_rejoin = DEF_BED_REJOIN_MIN;
+		occupancy_save.verify_min = DEF_VERIFY_MIN;
+		occupancy_save.verify_th = DEF_VERIFY_TH_AUTO;
+		occupancy_save.verify_hits = DEF_VERIFY_HITS;
 #endif
 	}
 	if(init) {
@@ -1039,6 +1058,9 @@ void zcl_occupanceConfig_save(int init) {
 		zcl_occupAttr.radar_nmf = occupancy_save.radar_nmf;
 		zcl_occupAttr.bed_leave = occupancy_save.bed_leave;
 		zcl_occupAttr.bed_rejoin = occupancy_save.bed_rejoin;
+		zcl_occupAttr.verify_min = occupancy_save.verify_min;
+		zcl_occupAttr.verify_th = occupancy_save.verify_th;
+		zcl_occupAttr.verify_hits = occupancy_save.verify_hits;
 #endif
 	} else {
 #if USE_SENSOR_RC2417
@@ -1054,6 +1076,9 @@ void zcl_occupanceConfig_save(int init) {
 		if(zcl_occupAttr.bed_confirm > 5) zcl_occupAttr.bed_confirm = 5;
 		if(zcl_occupAttr.bed_leave > 3600) zcl_occupAttr.bed_leave = 3600;
 		if(zcl_occupAttr.bed_rejoin > 120) zcl_occupAttr.bed_rejoin = 120;
+		if(zcl_occupAttr.verify_th > 99) zcl_occupAttr.verify_th = 99;
+		if(zcl_occupAttr.verify_hits == 0) zcl_occupAttr.verify_hits = 1;
+		if(zcl_occupAttr.verify_hits > 30) zcl_occupAttr.verify_hits = 30;
 		int bed_changed = (occupancy_save.bed_heartbeat != zcl_occupAttr.bed_heartbeat
 			|| occupancy_save.bed_settle != zcl_occupAttr.bed_settle
 			|| occupancy_save.bed_sample != zcl_occupAttr.bed_sample
@@ -1065,7 +1090,10 @@ void zcl_occupanceConfig_save(int init) {
 			|| occupancy_save.cal_empty != zcl_occupAttr.cal_empty
 			|| occupancy_save.cal_occ != zcl_occupAttr.cal_occ
 			|| occupancy_save.bed_leave != zcl_occupAttr.bed_leave
-			|| occupancy_save.bed_rejoin != zcl_occupAttr.bed_rejoin);
+			|| occupancy_save.bed_rejoin != zcl_occupAttr.bed_rejoin
+			|| occupancy_save.verify_min != zcl_occupAttr.verify_min
+			|| occupancy_save.verify_th != zcl_occupAttr.verify_th
+			|| occupancy_save.verify_hits != zcl_occupAttr.verify_hits);
 		if(zcl_occupAttr.light_interval && zcl_occupAttr.light_interval < 5) zcl_occupAttr.light_interval = 5;
 		if(zcl_occupAttr.light_on_occ) zcl_occupAttr.light_on_occ = 1;
 		if(zcl_occupAttr.radar_reset) zcl_occupAttr.radar_reset = 1;
@@ -1165,6 +1193,9 @@ void zcl_occupanceConfig_save(int init) {
 			occupancy_save.radar_nmf = zcl_occupAttr.radar_nmf;
 			occupancy_save.bed_leave = zcl_occupAttr.bed_leave;
 			occupancy_save.bed_rejoin = zcl_occupAttr.bed_rejoin;
+			occupancy_save.verify_min = zcl_occupAttr.verify_min;
+			occupancy_save.verify_th = zcl_occupAttr.verify_th;
+			occupancy_save.verify_hits = zcl_occupAttr.verify_hits;
 			occupancy_save.fw_stamp = bed_fw_stamp();
 #endif
 			ret = nv_flashWriteNew(1, NV_MODULE_APP, NV_ITEM_APP_PIR_CFG,

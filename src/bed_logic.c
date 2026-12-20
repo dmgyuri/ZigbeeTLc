@@ -245,6 +245,117 @@ static void hb_arm(void) {
 }
 
 /*******************************************************************
+ * OFF_BED verification (0x5129 min, 0 = off)
+ *
+ * A still sleeper drops out of the radar at the normal thresholds now and then. So when a check finds
+ * the bed empty in IN_BED, OFF_BED is not reported at once: the radar gets more sensitive zone 1
+ * thresholds (0x512A, auto = calibration empty-bed limit + 1, else DEF_VERIFY_TH; MR1TH 2 higher),
+ * a fast empty-room scan (STIME 200 ms) and a short hold, so OUT follows single detections.
+ * OUT is sampled every second; presence = OUT high in at least 0x512B samples of the last 30 s
+ * (a single noise blip is one or two samples). Presence restarts the window, the sensitive settings
+ * stay while IN_BED (the extra current flows only while the radar sees nobody). OFF_BED after
+ * 0x5129 min without presence, then the normal settings come back.
+ */
+#define VERIFY_TICK_MS		1000
+#define VERIFY_SKIP_MS		4000	// after (re)configuration: the radar reports a short presence after a restart
+static ev_timer_event_t *s_verify_timer;
+static u8 s_verify;			// 1 = verification running
+static u32 s_verify_hits;	// bit i = OUT high i s ago (last 30 samples)
+static u16 s_verify_left;	// s without presence until OFF_BED
+static u16 s_verify_skip;	// samples ignored after a reconfiguration
+static u32 s_radar_cfg_t;	// last time the radar was being configured
+
+static void verify_state_send(void) {
+	if(zcl_occupAttr.verify_state != s_verify) {
+		zcl_occupAttr.verify_state = s_verify;
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x512D);
+	}
+}
+
+static u8 verify_th(void) {
+	u8 th = zcl_occupAttr.verify_th;
+	if(!th)
+		th = zcl_occupAttr.cal_empty ? zcl_occupAttr.cal_empty + 1 : DEF_VERIFY_TH;
+	u8 normal = zcl_occupAttr.zone1_s_thres ? zcl_occupAttr.zone1_s_thres : DEF_RC2417_ZONE1_S_THRES;
+	if(th > normal)
+		th = normal;	// never less sensitive than normal
+	if(th < 1)
+		th = 1;
+	return th;
+}
+
+static void verify_radar(u8 on) {
+	u8 th = verify_th();
+	rc2417_verify_set(on, th, th + 2);
+	s_verify_skip = VERIFY_SKIP_MS / VERIFY_TICK_MS;
+}
+
+static void verify_stop(void) {
+	if(!s_verify)
+		return;
+	timer_cancel(&s_verify_timer);
+	s_verify = 0;
+	verify_radar(0);	// normal thresholds and timing again
+	verify_state_send();
+}
+
+static u8 popcount30(u32 v) {
+	u8 n = 0;
+	v &= 0x3fffffff;
+	while(v) {
+		n += v & 1;
+		v >>= 1;
+	}
+	return n;
+}
+
+static s32 verify_timer_cb(void *arg) {
+	if(rc2417_cfg_running()) {
+		s_verify_skip = VERIFY_SKIP_MS / VERIFY_TICK_MS;	// radar not tracking yet
+		return 0;
+	}
+	if(s_verify_skip) {
+		s_verify_skip--;
+		return 0;
+	}
+	s_verify_hits = (s_verify_hits << 1) | (rc2417_read_out() ? 1 : 0);
+	if(popcount30(s_verify_hits) >= (zcl_occupAttr.verify_hits ? zcl_occupAttr.verify_hits : DEF_VERIFY_HITS)) {
+		s_verify_hits = 0;
+		s_verify_left = (u16)zcl_occupAttr.verify_min * 60;	// presence: still in bed, window restarts
+		sws_puts("bed: verify presence\n");
+		return 0;
+	}
+	if(s_verify_left > VERIFY_TICK_MS / 1000) {
+		s_verify_left -= VERIFY_TICK_MS / 1000;
+		return 0;
+	}
+	// no presence for the whole window: the bed is empty
+	s_verify_timer = NULL;
+	verify_stop();
+	s_absent = 0;
+	bed_set_state(0);
+	timer_cancel(&s_hb_timer);
+	return -1;
+}
+
+/* IN_BED and a check found nobody: verify instead of OFF_BED. Returns 0 if verification is off. */
+static int verify_start(void) {
+	if(!zcl_occupAttr.verify_min || !zcl_occupAttr.radar_en)
+		return 0;
+	if(!s_verify) {
+		s_verify = 1;
+		verify_radar(1);
+		verify_state_send();
+	}
+	s_verify_hits = 0;
+	s_verify_left = (u16)zcl_occupAttr.verify_min * 60;
+	timer_cancel(&s_verify_timer);
+	s_verify_timer = TL_ZB_TIMER_SCHEDULE(verify_timer_cb, NULL, VERIFY_TICK_MS);
+	timer_cancel(&s_hb_timer);	// the verification watches all the time
+	return 1;
+}
+
+/*******************************************************************
  * Radar check
  */
 static void meas_stop(void) {
@@ -268,6 +379,8 @@ static void meas_finish(u8 result) {
 			return;
 		}
 		s_absent = 0;
+		if(s_in_bed && verify_start())
+			return;	// OFF_BED only after the verification window
 		bed_set_state(0);
 	}
 	if(s_in_bed)
@@ -293,6 +406,8 @@ static s32 meas_timer_cb(void *arg) {
 }
 
 static void meas_start(void) {
+	if(s_verify)
+		return;	// the verification watches the radar already
 	if(!zcl_occupAttr.radar_en) {	// radar switched off (0x5108): no check possible
 		meas_finish(2);
 		return;
@@ -690,6 +805,7 @@ static void bed_cal_start(void) {
 		meas_stop();
 	timer_cancel(&s_quiet_timer);
 	timer_cancel(&s_leave_timer);
+	verify_stop();	// IN_BED kept, normal checks after the calibration
 	memset(&s_cal, 0, sizeof(s_cal));
 	zcl_occupAttr.cal_log[0] = 0;
 	s_cal.t_start = clock_time();
@@ -735,6 +851,9 @@ void task_pir(void) {
 		light_arm();
 #endif
 	}
+	zcl_occupAttr.radar_r1_ack = rc2417_r1_ack;
+	if(rc2417_cfg_running())
+		s_radar_cfg_t = clock_time();	// radar being configured: its OUT is not valid yet
 	if(s_cal.state != CAL_IDLE)
 		return;	// calibration running: bed logic paused
 	u8 pir_on = gpio_read(GPIO_PIR) ? PIR_ON : !PIR_ON;
@@ -748,7 +867,9 @@ void task_pir(void) {
 	/* The radar runs all the time: when it stops seeing presence while IN_BED, check at once
 	 * instead of waiting for the heartbeat (leaving the bed can be quicker than the radar's hold). */
 	u8 out = rc2417_read_out();
-	if(s_last_out && !out && s_in_bed && s_meas == MEAS_IDLE && !s_quiet_timer && !s_leave_timer) {
+	if(s_verify)
+		;	// verification: verify_timer_cb samples OUT
+	else if(s_last_out && !out && s_in_bed && s_meas == MEAS_IDLE && !s_quiet_timer && !s_leave_timer) {
 		/* a still sleeper drops out of the radar for a while: OUT must stay low bed_leave s first */
 		if(zcl_occupAttr.bed_leave)
 			s_leave_timer = TL_ZB_TIMER_SCHEDULE(leave_timer_cb, NULL, (u32)zcl_occupAttr.bed_leave * 1000);
@@ -759,7 +880,10 @@ void task_pir(void) {
 	/* Radar-only (0x5115): OFF_BED and the radar starts seeing someone -> quiet timer, as a PIR edge would
 	 * (no LED, no abort); presence gone before it expires -> no check. IN_BED is then reached after
 	 * 'delay' s of continuous radar presence even without a PIR. */
-	if(zcl_occupAttr.bed_radar_only && !s_in_bed && s_meas == MEAS_IDLE) {
+	/* (not for 4 s after a configuration: the radar reports a short presence after a restart,
+	 * e.g. when the verification settings are taken back at OFF_BED) */
+	if(zcl_occupAttr.bed_radar_only && !s_in_bed && s_meas == MEAS_IDLE
+		&& clock_time_exceed(s_radar_cfg_t, VERIFY_SKIP_MS * 1000)) {
 		if(out && !s_last_out && s_rejoin_timer)
 			meas_start();	// just after OFF_BED: one check decides
 		else if(out && !s_last_out && !s_quiet_timer)
@@ -794,6 +918,15 @@ void task_pir(void) {
 void bed_cfg_changed(void) {
 	if(s_hb_timer)
 		hb_arm();
+	if(s_verify) {
+		if(!zcl_occupAttr.verify_min || !zcl_occupAttr.radar_en) {
+			verify_stop();	// switched off: back to the normal checks
+			if(s_in_bed)
+				hb_arm();
+		} else
+			rc2417_verify_set(1, verify_th(), verify_th() + 2);	// new verify threshold
+	}
+
 #if USE_BED_LIGHT
 	light_arm();	// new period
 #endif
@@ -911,7 +1044,7 @@ static void light_arm(void) {
  */
 static const u16 cfg_frame1[] = { 0x5101, 0x5102, 0x5107, 0x5108, 0x5116, 0x5117, 0x5118, 0x5119, 0x511A, 0x5124, 0x5125, 0 };
 static const u16 cfg_frame2[] = { ZCL_ATTRID_PIR_OCCU2UNOCCU_DELAY, 0x5110, 0x5111, 0x5112, 0x5113, 0x5114, 0x5115, 0x5127, 0x5128, 0 };
-static const u16 cfg_frame3[] = { 0x511C, 0x511D, 0x511E, 0x511F, 0x5120, 0 };
+static const u16 cfg_frame3[] = { 0x511C, 0x511D, 0x511E, 0x511F, 0x5120, 0x5129, 0x512A, 0x512B, 0x512C, 0x512D, 0 };
 static const u16 * const cfg_frames[] = { cfg_frame1, cfg_frame2, cfg_frame3 };
 #define CFG_FRAMES	(sizeof(cfg_frames) / sizeof(cfg_frames[0]))
 #define CFG_FRAME_MAX	12

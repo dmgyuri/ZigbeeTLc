@@ -190,11 +190,52 @@ static u8 s_cal, s_cal_full, s_cal_th, s_cal_mth;
  * calibration the UART stays on after the commands until "RUN" arrives (s_run_wait). */
 static u8 s_run_wait;
 static u32 s_run_w;
+static u32 s_run_t0;	// start of the wait for "RUN" (gives up after RUN_WAIT_MAX_MS)
+#define RUN_WAIT_MAX_MS	8000
+/* OFF_BED verification (bed_logic.c): more sensitive zone 1 thresholds, fast scan, short hold.
+ * Applies to every configuration while set; a change sends only these values (s_part). */
+static u8 s_verify, s_ver_th, s_ver_mth, s_part;
+#define VERIFY_STIME	200		// ms: empty-room scan period while verifying (stock value)
+#define VERIFY_HOLD		1		// OUT follows the detections (a single blip = a short pulse)
+/* AT+R1 reply of the last full configuration: 0 not sent, 1 OK, 2 no OK (ERR / no reply) */
+u8 rc2417_r1_ack;
+static u8 s_r1_idx;		// index of AT+R1 in the command list, 0xff = none
 #endif
+
+static u8 eff_th(void) {
+	if(s_verify)
+		return s_ver_th;
+	return zcl_occupAttr.zone1_s_thres ? zcl_occupAttr.zone1_s_thres : DEF_RC2417_ZONE1_S_THRES;
+}
+static u32 eff_mth(void) {
+	if(s_verify)
+		return s_ver_mth;
+	return zcl_occupAttr.zone1_m_thres ? zcl_occupAttr.zone1_m_thres : 1000;	// 0 = zone 1 motion off
+}
+static u32 eff_hold(void) {
+	if(s_verify)
+		return VERIFY_HOLD;
+	return zcl_occupAttr.radar_hold ? zcl_occupAttr.radar_hold : DEF_BED_RADAR_HOLD_SEC;
+}
+static u32 eff_stime(void) {
+	if(s_verify)
+		return VERIFY_STIME;
+	return zcl_occupAttr.radar_stime ? zcl_occupAttr.radar_stime : DEF_RADAR_STIME;
+}
 
 static void cfg_build(void) {
 	s_cfg.n = 0;
 #if USE_BED_LOGIC
+	s_r1_idx = 0xff;
+	if(s_part && !s_cal) {	// verification on/off: only what it changes, ends with ONTH (then RUN)
+		cfg_add("AT", RC2417_NO_VAL, 0);
+		cfg_add("AT+HOLD=", eff_hold(), 0);
+		cfg_add("AT+MR1TH=", eff_mth(), 0);
+		cfg_add("AT+R1TH=", eff_th(), 0);
+		cfg_add("AT+STIME=", eff_stime(), 0);
+		cfg_add("AT+ONTH=", zcl_occupAttr.radar_onth ? zcl_occupAttr.radar_onth : DEF_RADAR_ONTH, 0);
+		return;
+	}
 	if(s_cal && !s_cal_full) {
 		cfg_add("AT", RC2417_NO_VAL, 0);
 		cfg_add("AT+MR1TH=", s_cal_mth, 0);
@@ -208,35 +249,37 @@ static void cfg_build(void) {
 	 * AT+RESET / AT+OUTTRI / AT+START: the radar tracks and drives OUT on its own. */
 	cfg_add("AT", RC2417_NO_VAL, 0);
 #if USE_BED_LOGIC
-	if(zcl_occupAttr.radar_r1)
+	rc2417_r1_ack = 0;
+	if(zcl_occupAttr.radar_r1 && !s_cal) {
+		s_r1_idx = s_cfg.n;
 		cfg_add("AT+R1=", zcl_occupAttr.radar_r1, 0);
+	}
 #endif
 #endif
 #if USE_BED_LOGIC
 	/* Bed logic: OUT must fall soon after the bed is left, the PIR quiet time does the waiting */
-	cfg_add("AT+HOLD=", s_cal ? 1 : (zcl_occupAttr.radar_hold ? zcl_occupAttr.radar_hold : DEF_BED_RADAR_HOLD_SEC), 0);
+	cfg_add("AT+HOLD=", s_cal ? 1 : eff_hold(), 0);
 #else
 	cfg_add("AT+HOLD=", zcl_occupAttr.delay ? zcl_occupAttr.delay : DEF_OCCUPANCY_DELAY, 0);
 #endif
 #if USE_BED_LOGIC	// 0 = zone 1 motion off
-	cfg_add("AT+MR1TH=", s_cal ? s_cal_mth : (zcl_occupAttr.zone1_m_thres ? zcl_occupAttr.zone1_m_thres : 1000), 0);
+	cfg_add("AT+MR1TH=", s_cal ? s_cal_mth : eff_mth(), 0);
 #else
 	cfg_add("AT+MR1TH=", 1000, 0);
 #endif
 	cfg_add("AT+MR2TH=", zcl_occupAttr.zone2_m_thres ? zcl_occupAttr.zone2_m_thres : DEF_RC2417_ZONE2_M_THRES, 0);
 	cfg_add("AT+MR3TH=", zcl_occupAttr.zone3_m_thres ? zcl_occupAttr.zone3_m_thres : DEF_RC2417_ZONE3_M_THRES, 0);
 #if USE_BED_LOGIC
-	if(s_cal)
-		cfg_add("AT+R1TH=", s_cal_th, 0);
-	else
-#endif
+	cfg_add("AT+R1TH=", s_cal ? s_cal_th : eff_th(), 0);
+#else
 	cfg_add("AT+R1TH=", zcl_occupAttr.zone1_s_thres ? zcl_occupAttr.zone1_s_thres : DEF_RC2417_ZONE1_S_THRES, 0);
+#endif
 	cfg_add("AT+R2TH=", zcl_occupAttr.zone2_s_thres ? zcl_occupAttr.zone2_s_thres : DEF_RC2417_ZONE2_S_THRES, 0);
 	cfg_add("AT+R3TH=", zcl_occupAttr.zone3_s_thres ? zcl_occupAttr.zone3_s_thres : DEF_RC2417_ZONE3_S_THRES, 0);
 #if USE_RC2412_CMDS
 #if USE_BED_LOGIC
 	cfg_add("AT+FTIME=", s_cal ? 500 : (zcl_occupAttr.radar_ftime ? zcl_occupAttr.radar_ftime : DEF_RADAR_FTIME), 0);
-	cfg_add("AT+STIME=", s_cal ? 200 : (zcl_occupAttr.radar_stime ? zcl_occupAttr.radar_stime : DEF_RADAR_STIME), 0);
+	cfg_add("AT+STIME=", s_cal ? 200 : eff_stime(), 0);
 #else
 	cfg_add("AT+FTIME=", 500, 0);	// values of the stock firmware
 	cfg_add("AT+STIME=", 200, 0);
@@ -281,6 +324,10 @@ static void cfg_send_current(void) {
 /* The current command is finished (acknowledged or given up): pause, then the next one or the end. */
 static void cfg_next(u8 ok) {
 	const rc2417_cmd_t *c = &s_cfg.cmds[s_cfg.idx];
+#if USE_BED_LOGIC
+	if(s_cfg.idx == s_r1_idx && !s_cfg.silent)
+		rc2417_r1_ack = ok ? 1 : 2;
+#endif
 	if(!ok) {
 		if(s_cfg.idx == 0)
 			s_cfg.silent = 1;	// AT+HOLD unanswered: don't wait 3 x 600 ms per command
@@ -298,9 +345,11 @@ static void cfg_start(u8 restart);
 
 static void cfg_done(void) {
 #if USE_BED_LOGIC
-	if(s_cal) {	// keep the UART on: wait for "RUN"
+	if(s_cal || s_part) {	// keep the UART on: wait for "RUN"
+		s_part = 0;
 		s_run_wait = 1;
 		s_run_w = 0;
+		s_run_t0 = clock_time();
 		s_cfg.state = CFG_IDLE;
 		return;
 	}
@@ -343,6 +392,10 @@ void rc2417_task(void) {
 				rc2417_uart_deinit();
 				break;
 			}
+		}
+		if(s_run_wait && clock_time_exceed(s_run_t0, RUN_WAIT_MAX_MS * 1000)) {
+			s_run_wait = 0;	// no "RUN": stop listening (the radar tracks anyway or the next change retries)
+			rc2417_uart_deinit();
 		}
 	}
 #endif
@@ -391,8 +444,8 @@ void rc2417_task(void) {
 		cfg_build();	// current settings (also those written while the radar was off)
 		rc2417_uart_init();
 #if USE_BED_LOGIC
-		if(s_cal) {
-			cfg_wait(CFG_PAUSE, 50);	// calibration: radar already running, no banner
+		if(s_cal || s_part) {
+			cfg_wait(CFG_PAUSE, 50);	// calibration / verification: radar already running, no banner
 			break;
 		}
 #endif
@@ -419,8 +472,8 @@ void rc2417_task(void) {
 /* A configuration is running: the main loop must not enter low power. */
 u8 rc2417_busy(void) {
 #if USE_BED_LOGIC
-	if(s_cal)
-		return 1;	// calibration: stay awake
+	if(s_cal || s_run_wait)
+		return 1;	// calibration, or waiting for "RUN": stay awake (UART by DMA)
 #endif
 	return s_cfg.state != CFG_IDLE;
 }
@@ -441,6 +494,27 @@ void rc2417_cal_set(u8 th, u8 mth) {
 	s_cal = 1;
 	s_cal_th = th;
 	s_cal_mth = mth;
+	cfg_begin(0);
+}
+
+/* OFF_BED verification on (th/mth: zone 1 thresholds) or off: only the changed values are sent */
+void rc2417_verify_set(u8 on, u8 th, u8 mth) {
+	if(s_verify == on && (!on || (s_ver_th == th && s_ver_mth == mth)))
+		return;
+	s_verify = on;
+	s_ver_th = th;
+	s_ver_mth = mth;
+	if(s_cal || !s_rc2417_powered)
+		return;	// applied by the next full configuration
+	if(s_cfg.state != CFG_IDLE) {
+		rc2417_cfg_changed();	// a configuration is running: full one again after 3 s
+		return;
+	}
+	if(s_run_wait) {
+		s_run_wait = 0;
+		rc2417_uart_deinit();
+	}
+	s_part = 1;
 	cfg_begin(0);
 }
 

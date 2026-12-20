@@ -43,12 +43,16 @@
 #define DEF_BED_CONFIRM			1	// extra checks before IN_BED -> OFF_BED
 #define DEF_BED_LEAVE_SEC		30	// IN_BED: radar OUT low this long before the OFF_BED check (0x5127);
 									// a still sleeper drops out of the radar for a while (2026-12-15)
+#define DEF_VERIFY_MIN			10	// min (0x5129): OFF_BED only after 10 min without confirmed presence at verify thresholds
+#define DEF_VERIFY_TH_AUTO		0	// 0x512A: 0 = calibration empty value + 1, uncalibrated DEF_VERIFY_TH
+#define DEF_VERIFY_TH			9	// R1TH while verifying, uncalibrated unit (0x50F6: empty-bed limit 8)
+#define DEF_VERIFY_HITS			5	// 0x512B: OUT high in 5 of the 1 s samples of 30 s = presence
 #define DEF_BED_REJOIN_MIN		15	// after OFF_BED: radar presence -> check at once for this long (0x5128)
 #define DEF_BED_RADAR_ONLY		1	// radar presence starts the quiet timer too: works without the PIR
 #define DEF_BED_RADAR_HOLD_SEC	10	// AT+HOLD: radar OUT falls 10 s after the last detection (0x5118)
 #define DEF_RADAR_FTIME			500	// AT+FTIME ms, stock value (0x5116)
 #define DEF_RADAR_STIME			1000	// AT+STIME ms (0x5117): empty-room scan period; stock 200 ms = ~5x current in an empty room, 1000 tested OK 2026-12-15
-#define DEF_RADAR_R1			0	// AT+R1 cm, 0 = not sent: radar default (0x5119)
+#define DEF_RADAR_R1			250	// AT+R1 cm (0x5119): zone 1 ends at 2.5 m (zones 2/3 off: TH 99); 0 = not sent
 #define DEF_RADAR_ONTH			1	// AT+ONTH, stock value (0x511A)
 #define DEF_RADAR_RESET			0	// AT+RESET at the end: off, not in the stock firmware (0x511B)
 #define DEF_MOTION_LED			0	// no LED blink on motion in the bedroom

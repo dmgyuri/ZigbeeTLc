@@ -223,6 +223,11 @@ typedef struct {
 	u8 radar_nmf;		// AT+NMF (guessed from the boot banner "NMF=3"), 0 = not sent
 	u16 bed_leave;		// s: IN_BED, radar OUT must stay low this long before the OFF_BED check
 	u8 bed_rejoin;		// min after OFF_BED: radar presence -> check at once (no quiet time), 0 = off
+	u8 verify_min;		// min: OFF_BED only after this long without confirmed presence at verify thresholds, 0 = off
+	u8 verify_th;		// R1TH while verifying, 0 = auto (calibration empty + 1, else DEF_VERIFY_TH)
+	u8 verify_hits;		// confirmed presence = OUT high in this many 1 s samples within 30 s
+	u8 radar_r1_ack;	// AT+R1 reply (read only, not saved): 0 not sent, 1 OK, 2 no OK
+	u8 verify_state;	// verification running (read only, sent on change): 0 no, 1 yes
 	u8 cal_log[64];		// calibration trace, ZCL char string (len + "th:%high" per step, '|' = occupied phase)
 	u8 cal_progress;	// calibration progress, sent at each change (not saved): 1 empty phase,
 						// 2 occupied phase, 100 done ok, 0 failed (bed.zb shows it as Humidity)
@@ -268,6 +273,9 @@ typedef struct {
 	u8 radar_nmf;
 	u16 bed_leave;		// added later
 	u8 bed_rejoin;
+	u8 verify_min;
+	u8 verify_th;
+	u8 verify_hits;
 	u32 fw_stamp;		// build stamp: another firmware build -> all defaults (new flash = defaults)
 #endif
 } zcl_occupancy_save_t;

@@ -25,6 +25,8 @@ void rc2417_set_enable(void);
 u8 rc2417_cfg_running(void);	// a configuration is being sent
 void rc2417_cal_set(u8 th, u8 mth);	// calibration step: zone 1 thresholds, fast timing
 void rc2417_cal_end(void);		// calibration over: normal configuration
+void rc2417_verify_set(u8 on, u8 th, u8 mth);	// OFF_BED verification: sensitive zone 1, fast scan
+extern u8 rc2417_r1_ack;		// AT+R1 reply: 0 not sent, 1 OK, 2 no OK
 #endif
 
 #endif // _SENSOR_RC2417_H_

@@ -72,7 +72,7 @@ Elem behelyezése után a LED az elemfeszültséget villogja: 3,2 V vagy több =
 | 0x5116 | uint16 | AT+FTIME, ms (0 = alap) | 500 |
 | 0x5117 | uint16 | AT+STIME, ms (0 = alap) | 1000 (gyári: 200; üres szobában 1000 ms ~ötödére csökkenti a radar áramát) |
 | 0x5118 | uint16 | AT+HOLD, mp (0 = alap) | 10 |
-| 0x5119 | uint16 | AT+R1, cm (zóna 1 határa; 0 = nem küldi) | 0 |
+| 0x5119 | uint16 | AT+R1, cm (zóna 1 határa, a 2–3. zóna 99-es küszöbbel ki van kapcsolva, így ez a távolsághatár; 0 = nem küldi) | 250 |
 | 0x511A | uint8 | AT+ONTH (0 = alap) | 1 |
 | 0x511B | bool | AT+RESET a konfiguráció végén (a gyári fw nem küldi, nem ellenőrzött) | 0 |
 | 0x511C | uint16 | fényérzékelő (16-os láb, PB6) mérési periódusa, mp (0 = ki, min. 5); küldés csak 10 %-nál nagyobb változásnál | 600 |
@@ -86,6 +86,11 @@ Elem behelyezése után a LED az elemfeszültséget villogja: 3,2 V vagy több =
 | 0x5126 | char string | kalibrációs napló: „w<mp>” = mikor lett csendes a radar, utána lépésenként „küszöb:%”, „|” után a foglalt rész | – |
 | 0x5127 | uint16 | IN_BED-ben a radar kimenetének ennyi mp-ig folyamatosan alacsonynak kell lennie, mielőtt az OFF_BED-ellenőrzés indul (mozdulatlan alvót a radar időnként elveszít) | 30 |
 | 0x5128 | uint8 | OFF_BED után ennyi percig a radar jelenléte azonnal ellenőrzést indít (nincs 60 mp-es csendidő), így egy tévesen kiesett alvó gyorsan visszakerül IN_BED-be; 0 = ki | 15 |
+| 0x5129 | uint8 | OFF_BED-ellenőrzés, perc: ha IN_BED-ben a mérés üres ágyat talál, a radar érzékenyebb beállításra vált, és csak ennyi perc jelenlét nélküli idő után jön OFF_BED; 0 = ki (azonnali OFF_BED, mint régen) | 10 |
+| 0x512A | uint8 | R1TH az ellenőrzés alatt (MR1TH = ez + 2), 0 = automatikus: kalibrált egységen 511F + 1, különben 9; sosem kevésbé érzékeny a normálnál | 0 |
+| 0x512B | uint8 | jelenlét az ellenőrzés alatt = a radar kimenete az utolsó 30 másodpercenkénti mintából legalább ennyiben magas (1..30) | 5 |
+| 0x512C | uint8 | az AT+R1 parancs válasza a legutóbbi teljes konfigurációnál (csak olvasható): 0 nem ment ki, 1 OK, 2 nem jött OK | – |
+| 0x512D | uint8 | ellenőrzés fut (csak olvasható, változáskor elküldve): 0 nem, 1 igen | 0 |
 | 0x5114 | bool | diagnosztika: 0x0000 bit1 = PIR, bit2 = radar OUT élőben (nem mentődik) | 0 |
 
 Tasmota példák (a `0x1234` helyére az eszköz címe vagy neve kerül):
@@ -97,6 +102,12 @@ ZbSend {"Device":"0x1234","Write":{"0406/5109%10":1}}    # LED villog PIR-re (te
 ZbSend {"Device":"0x1234","Read":{"0406/0000":1}}
 ZbBind {"Device":"0x1234","Cluster":"0x0406"}
 ```
+
+### OFF_BED-ellenőrzés (v0145-től)
+
+Ha IN_BED-ben a radar elveszíti az alvót, és az ellenőrző mérés is üres ágyat talál, az OFF_BED nem jön azonnal. A radar érzékenyebb küszöbre (0x512A), gyors üres-szoba mérésre (STIME 200 ms) és rövid tartásra vált, és a firmware másodpercenként megnézi a kimenetét. Ha 30 mp-en belül legalább 0x512B mintában jelenlétet lát, marad az IN_BED, és az ablak újraindul. Ha 0x5129 percig (alap: 10) nem lát jelenlétet, jön az OFF_BED, és visszaáll a normál, takarékos beállítás. A több áram csak akkor folyik, amikor a radar senkit sem lát. Az ellenőrzés állapota a 0x512D-ben látszik.
+
+Teszt: feküdj be, várd meg az IN_BED-et, kelj fel, és menj ki a szobából. Az OFF_BED kb. 10–12 perc múlva jön (30 mp csend + mérés + 10 perc). Ha nem jön, az üres ágyat is foglaltnak látja: írd a 0x512A-t eggyel nagyobbra (pl. `"0406/512A%20":10`).
 
 ### Alapértékek minden flashelés után (v0144-től)
 
