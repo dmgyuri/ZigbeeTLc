@@ -459,10 +459,35 @@ static s32 leave_timer_cb(void *arg) {
 /*******************************************************************
  * PIR quiet timer
  */
+/* Radar-only entry: OUT may drop for a few seconds now and then (a still person, a weaker radar:
+ * unit 0x1250 2026-12-20 flickered and never reached IN_BED because each drop cancelled the quiet
+ * time). A drop cancels the quiet time only after ENTRY_GAP_MS without presence. */
+#define ENTRY_GAP_MS	20000
+static ev_timer_event_t *s_gone_timer;	// OUT low in OFF_BED: runs ENTRY_GAP_MS, then quiet time off
+
+static s32 gone_timer_cb(void *arg) {
+	s_gone_timer = NULL;
+	if(!(gpio_read(GPIO_PIR) ? PIR_ON : !PIR_ON))
+		timer_cancel(&s_quiet_timer);	// nobody for ENTRY_GAP_MS: no IN_BED
+	return -1;
+}
+
 static s32 quiet_timer_cb(void *arg) {
 	if(gpio_read(GPIO_PIR) ? PIR_ON : !PIR_ON)
 		return 0;	// PIR still active: wait another period
 	s_quiet_timer = NULL;
+#if RC2417_ALWAYS_ON
+	/* radar-only: presence (with gaps < ENTRY_GAP_MS) for the whole quiet time is the proof itself;
+	 * a 3 s check could fall into a gap */
+	if(zcl_occupAttr.bed_radar_only && !s_in_bed && s_meas == MEAS_IDLE && !s_verify
+		&& (rc2417_read_out() || s_gone_timer)) {
+		timer_cancel(&s_gone_timer);
+		s_absent = 0;
+		bed_set_state(1);
+		hb_arm();
+		return -1;
+	}
+#endif
 	meas_start();
 	return -1;
 }
@@ -892,10 +917,12 @@ void task_pir(void) {
 		 * (new unit 0x1250, 2026-12-20) */
 		if(out && s_rejoin_timer)
 			meas_start();	// just after OFF_BED: one check decides
-		else if(out && !s_quiet_timer)
-			s_quiet_timer = TL_ZB_TIMER_SCHEDULE(quiet_timer_cb, NULL, quiet_ms());
-		else if(!out && s_last_out && s_quiet_timer && !(gpio_read(GPIO_PIR) ? PIR_ON : !PIR_ON))
-			TL_ZB_TIMER_CANCEL(&s_quiet_timer);
+		else if(out) {
+			timer_cancel(&s_gone_timer);	// seen again: the gap is over
+			if(!s_quiet_timer)
+				s_quiet_timer = TL_ZB_TIMER_SCHEDULE(quiet_timer_cb, NULL, quiet_ms());
+		} else if(s_last_out && s_quiet_timer && !s_gone_timer)
+			s_gone_timer = TL_ZB_TIMER_SCHEDULE(gone_timer_cb, NULL, ENTRY_GAP_MS);
 	}
 	s_last_out = out;
 #endif
