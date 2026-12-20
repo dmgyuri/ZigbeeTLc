@@ -885,11 +885,14 @@ void task_pir(void) {
 	 * 'delay' s of continuous radar presence even without a PIR. */
 	/* (not for 4 s after a configuration: the radar reports a short presence after a restart,
 	 * e.g. when the verification settings are taken back at OFF_BED) */
-	if(zcl_occupAttr.bed_radar_only && !s_in_bed && s_meas == MEAS_IDLE
+	if(zcl_occupAttr.bed_radar_only && zcl_occupAttr.radar_en && !s_in_bed && s_meas == MEAS_IDLE
 		&& clock_time_exceed(s_radar_cfg_t, VERIFY_SKIP_MS * 1000)) {
-		if(out && !s_last_out && s_rejoin_timer)
+		/* level, not edge: a rising edge during the 4 s after a configuration (e.g. at boot, someone
+		 * in the room) was lost, and an OUT staying high never gave another one -> never IN_BED
+		 * (new unit 0x1250, 2026-12-20) */
+		if(out && s_rejoin_timer)
 			meas_start();	// just after OFF_BED: one check decides
-		else if(out && !s_last_out && !s_quiet_timer)
+		else if(out && !s_quiet_timer)
 			s_quiet_timer = TL_ZB_TIMER_SCHEDULE(quiet_timer_cb, NULL, quiet_ms());
 		else if(!out && s_last_out && s_quiet_timer && !(gpio_read(GPIO_PIR) ? PIR_ON : !PIR_ON))
 			TL_ZB_TIMER_CANCEL(&s_quiet_timer);
