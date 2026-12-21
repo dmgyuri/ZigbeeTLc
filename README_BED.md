@@ -92,6 +92,7 @@ Elem behelyezése után a LED az elemfeszültséget villogja: 3,2 V vagy több =
 | 0x512C | uint8 | az AT+R1 parancs válasza a legutóbbi teljes konfigurációnál (csak olvasható): 0 nem ment ki, 1 OK, 2 nem jött OK | – |
 | 0x512D | uint8 | ellenőrzés fut (csak olvasható, változáskor elküldve): 0 nem, 1 igen | 0 |
 | 0x512E | uint8 | radar hiba (csak olvasható, változáskor nyugtázva elküldve): 0 = válaszol, 1 = nem válaszolt az AT-ellenőrzésre vagy a konfigurálásra. Ellenőrzés 30 percenként és gombnyomás után 3 mp-cel: „AT”, bármilyen válasz 1 mp-en belül elég; hibánál teljes újrakonfigurálás (3 próba) | 0 |
+| 0x512F | uint8 | melyik helyreállító lépés után szólalt meg újra a néma radar (kísérleti; csak olvasható, változáskor elküldve): 0 = még nem volt, 1 = AT+RESET, 2 = BREAK (TX 1 mp-ig alacsony), 3 = teljes újrakonfigurálás, 255 = egyik sem | 0 |
 | 0x5114 | bool | diagnosztika: 0x0000 bit1 = PIR, bit2 = radar OUT élőben (nem mentődik) | 0 |
 
 Tasmota példák (a `0x1234` helyére az eszköz címe vagy neve kerül):

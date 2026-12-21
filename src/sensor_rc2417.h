@@ -28,6 +28,7 @@ void rc2417_cal_end(void);		// calibration over: normal configuration
 void rc2417_verify_set(u8 on, u8 th, u8 mth);	// OFF_BED verification: sensitive zone 1, fast scan
 extern u8 rc2417_r1_ack;		// AT+R1 reply: 0 not sent, 1 OK, 2 no OK
 extern u8 rc2417_fault;			// 1 = the radar did not answer
+extern u8 rc2417_recover_step;	// recovery step that brought it back: 1 AT+RESET, 2 BREAK, 3 configuration, 255 none
 u8 rc2417_probe(void);			// "AT" health check, 0 = radar busy (try later)
 #endif
 

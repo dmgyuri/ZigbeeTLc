@@ -887,6 +887,10 @@ void task_pir(void) {
 		zcl_occupAttr.radar_fault = rc2417_fault;
 		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x512E);	// acknowledged
 	}
+	if(zcl_occupAttr.radar_recover != rc2417_recover_step) {
+		zcl_occupAttr.radar_recover = rc2417_recover_step;
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x512F);	// acknowledged
+	}
 	if(rc2417_cfg_running())
 		s_radar_cfg_t = clock_time();	// radar being configured: its OUT is not valid yet
 	if(s_cal.state != CAL_IDLE)
@@ -1104,12 +1108,12 @@ static void probe_arm(u32 ms) {
  * sees them without a Read (a sleepy end device answers a Read only if it polls within the
  * parent's buffer time). Sent ~1 s after the last write to 0x0406 and 2 s after a button press.
  */
-static const u16 cfg_frame1[] = { 0x5101, 0x5102, 0x5107, 0x5108, 0x5116, 0x5117, 0x5118, 0x5119, 0x511A, 0x5124, 0x5125, 0x512E, 0 };
+static const u16 cfg_frame1[] = { 0x5101, 0x5102, 0x5107, 0x5108, 0x5116, 0x5117, 0x5118, 0x5119, 0x511A, 0x5124, 0x5125, 0x512E, 0x512F, 0 };
 static const u16 cfg_frame2[] = { ZCL_ATTRID_PIR_OCCU2UNOCCU_DELAY, 0x5110, 0x5111, 0x5112, 0x5113, 0x5114, 0x5115, 0x5127, 0x5128, 0 };
 static const u16 cfg_frame3[] = { 0x511C, 0x511D, 0x511E, 0x511F, 0x5120, 0x5129, 0x512A, 0x512B, 0x512C, 0x512D, 0 };
 static const u16 * const cfg_frames[] = { cfg_frame1, cfg_frame2, cfg_frame3 };
 #define CFG_FRAMES	(sizeof(cfg_frames) / sizeof(cfg_frames[0]))
-#define CFG_FRAME_MAX	12
+#define CFG_FRAME_MAX	14
 static ev_timer_event_t *s_cfg_timer;
 static u8 s_cfg_frame;
 

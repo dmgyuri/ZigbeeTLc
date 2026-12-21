@@ -206,6 +206,16 @@ u8 rc2417_fault;
 static u8 s_probe;		// "AT" probe running: any received byte = the radar is alive
 static u32 s_probe_t0;
 #define PROBE_WAIT_MS	1000
+/* Recovery of a silent radar without a power switch (user 2026-12-21, experimental): AT+RESET,
+ * then a UART BREAK (TX low 1 s), then a complete configuration. rc2417_recover_step tells which
+ * step brought it back: 1 AT+RESET, 2 BREAK, 3 configuration, 255 none (0 = no recovery yet). */
+u8 rc2417_recover_step;
+enum { REC_IDLE = 0, REC_RESET, REC_BREAK, REC_BREAK_WAIT, REC_BREAK_AT, REC_CFG };
+static u8 s_rec;
+static u32 s_rec_t0;
+#define REC_RESET_WAIT_MS	2000
+#define REC_BREAK_MS		1000
+#define REC_BOOT_WAIT_MS	1500
 #endif
 
 static u8 eff_th(void) {
@@ -390,9 +400,91 @@ static void cfg_begin(u8 restart) {
 	cfg_start(restart);
 }
 
+#if USE_BED_LOGIC
+static void rec_set(u8 state) {
+	s_rec = state;
+	s_rec_t0 = clock_time();
+}
+
+static void rec_start(void) {
+	rc2417_uart_init();
+	rc2417_uart_flush_rx();
+	rc2417_uart_send_line("AT+RESET", RC2417_NO_VAL);
+	rec_set(REC_RESET);
+}
+
+/* The radar answered after recovery step 'step': fault off, configure it again (its settings) */
+static void rec_done(u8 step) {
+	rc2417_recover_step = step;
+	rc2417_fault = 0;
+	s_rec = REC_IDLE;
+	rc2417_uart_deinit();
+	cfg_begin(0);
+}
+
+/* Recovery step machine (called by rc2417_task while s_rec != REC_IDLE) */
+static void rec_task(void) {
+	int alive = 0;
+	if(s_rec == REC_RESET || s_rec == REC_BREAK_WAIT || s_rec == REC_BREAK_AT)
+		while(rc2417_uart_getc() >= 0)
+			alive = 1;
+	switch(s_rec) {
+	case REC_RESET:
+		if(alive)
+			rec_done(1);
+		else if(clock_time_exceed(s_rec_t0, REC_RESET_WAIT_MS * 1000)) {
+			rc2417_uart_deinit();
+			gpio_set_func(RC2417_UART_TX_PIN, AS_GPIO);	// BREAK: TX low
+			gpio_set_input_en(RC2417_UART_TX_PIN, 0);
+			gpio_write(RC2417_UART_TX_PIN, 0);
+			gpio_set_output_en(RC2417_UART_TX_PIN, 1);
+			rec_set(REC_BREAK);
+		}
+		break;
+	case REC_BREAK:
+		if(clock_time_exceed(s_rec_t0, REC_BREAK_MS * 1000)) {
+			gpio_write(RC2417_UART_TX_PIN, 1);
+			rc2417_uart_init();	// TX idle high again, listen for a boot banner
+			rc2417_uart_flush_rx();
+			rec_set(REC_BREAK_WAIT);
+		}
+		break;
+	case REC_BREAK_WAIT:
+		if(alive)
+			rec_done(2);
+		else if(clock_time_exceed(s_rec_t0, REC_BOOT_WAIT_MS * 1000)) {
+			rc2417_uart_send_line("AT", RC2417_NO_VAL);
+			rec_set(REC_BREAK_AT);
+		}
+		break;
+	case REC_BREAK_AT:
+		if(alive)
+			rec_done(2);
+		else if(clock_time_exceed(s_rec_t0, PROBE_WAIT_MS * 1000)) {
+			rc2417_uart_deinit();
+			rec_set(REC_CFG);
+			cfg_begin(0);	// last try: complete configuration (3 tries); cfg_done sets the fault
+		}
+		break;
+	case REC_CFG:
+		if(s_cfg.state == CFG_IDLE && !s_run_wait) {
+			rc2417_recover_step = rc2417_fault ? 255 : 3;
+			s_rec = REC_IDLE;
+		}
+		break;
+	}
+}
+#endif
+
 /* Main loop: advance the configuration. Never blocks longer than one command string (~2 ms at 115200). */
 void rc2417_task(void) {
 #if USE_BED_LOGIC
+	if(s_rec != REC_IDLE && s_rec != REC_CFG) {
+		rec_task();
+		return;
+	}
+	if(s_rec == REC_CFG)
+		rec_task();	// watches the configuration below
 	if(s_probe) {
 		int alive = 0;
 		while(rc2417_uart_getc() >= 0)
@@ -407,7 +499,8 @@ void rc2417_task(void) {
 			s_probe = 0;
 			rc2417_uart_deinit();
 			rc2417_fault = 1;
-			cfg_begin(0);	// silent: complete configuration (3 tries), clears the fault if it answers
+			rc2417_recover_step = 0;
+			rec_start();	// silent: AT+RESET, BREAK, configuration
 		}
 		return;
 	}
@@ -500,7 +593,7 @@ void rc2417_task(void) {
 /* A configuration is running: the main loop must not enter low power. */
 u8 rc2417_busy(void) {
 #if USE_BED_LOGIC
-	if(s_cal || s_run_wait || s_probe)
+	if(s_cal || s_run_wait || s_probe || s_rec)
 		return 1;	// calibration, or waiting for "RUN": stay awake (UART by DMA)
 #endif
 	return s_cfg.state != CFG_IDLE;
@@ -509,12 +602,12 @@ u8 rc2417_busy(void) {
 #if USE_BED_LOGIC
 /* Calibration: configuration sent and the radar not yet back to tracking ("RUN") */
 u8 rc2417_cfg_running(void) {
-	return s_cfg.state != CFG_IDLE || s_run_wait || s_probe;
+	return s_cfg.state != CFG_IDLE || s_run_wait || s_probe || s_rec;
 }
 
 /* Health check: send "AT", any answer within 1 s = alive. Returns 0 if the radar is busy (try later). */
 u8 rc2417_probe(void) {
-	if(s_cal || s_cfg.state != CFG_IDLE || s_run_wait || s_probe || !s_rc2417_powered)
+	if(s_cal || s_cfg.state != CFG_IDLE || s_run_wait || s_probe || s_rec || !s_rc2417_powered)
 		return 0;
 	rc2417_uart_init();
 	rc2417_uart_flush_rx();
