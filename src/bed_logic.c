@@ -96,6 +96,8 @@ static void occ_update(void) {
 
 static void bed_send_attr(u16 cluster, u16 attr);
 static void state_send(void);
+static void probe_arm(u32 ms);
+#define PROBE_PERIOD_MS		(30 * 60 * 1000)	// radar health check period (user: at least every 30 min)
 
 /* Reporting entry for this attribute: with on_change it counts when it reports changes,
  * else only when a button press makes it report (minInterval > 0, see app_set_thb_report) */
@@ -878,8 +880,13 @@ void task_pir(void) {
 #if USE_BED_LIGHT
 		light_arm();
 #endif
+		probe_arm(PROBE_PERIOD_MS);	// the boot configuration checks the radar already
 	}
 	zcl_occupAttr.radar_r1_ack = rc2417_r1_ack;
+	if(zcl_occupAttr.radar_fault != rc2417_fault) {
+		zcl_occupAttr.radar_fault = rc2417_fault;
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x512E);	// acknowledged
+	}
 	if(rc2417_cfg_running())
 		s_radar_cfg_t = clock_time();	// radar being configured: its OUT is not valid yet
 	if(s_cal.state != CAL_IDLE)
@@ -895,6 +902,8 @@ void task_pir(void) {
 	/* The radar runs all the time: when it stops seeing presence while IN_BED, check at once
 	 * instead of waiting for the heartbeat (leaving the bed can be quicker than the radar's hold). */
 	u8 out = rc2417_read_out();
+	if(rc2417_cfg_running())
+		out = s_last_out;	// configuration or "AT" check: the radar stops tracking, OUT not valid
 	if(s_verify)
 		;	// verification: verify_timer_cb samples OUT
 	else if(s_last_out && !out && s_in_bed && s_meas == MEAS_IDLE && !s_quiet_timer && !s_leave_timer) {
@@ -1071,11 +1080,31 @@ static void light_arm(void) {
 #endif
 
 /*******************************************************************
+ * Radar health check (user 2026-12-21): "AT" every PROBE_PERIOD_MS and after a button press,
+ * any answer = alive; otherwise 0x512E = 1 (sent acknowledged) and a complete configuration.
+ */
+#define PROBE_RETRY_MS		60000	// radar busy (configuration, check, verification): later
+static ev_timer_event_t *s_probe_timer;
+
+static s32 probe_timer_cb(void *arg) {
+	if(!zcl_occupAttr.radar_en)
+		return PROBE_PERIOD_MS;
+	if(s_cal.state != CAL_IDLE || s_meas != MEAS_IDLE || !rc2417_probe())
+		return PROBE_RETRY_MS;
+	return PROBE_PERIOD_MS;
+}
+
+static void probe_arm(u32 ms) {
+	timer_cancel(&s_probe_timer);
+	s_probe_timer = TL_ZB_TIMER_SCHEDULE(probe_timer_cb, NULL, ms);
+}
+
+/*******************************************************************
  * Settings report: all settings of cluster 0x0406 in a few report frames, so the coordinator
  * sees them without a Read (a sleepy end device answers a Read only if it polls within the
  * parent's buffer time). Sent ~1 s after the last write to 0x0406 and 2 s after a button press.
  */
-static const u16 cfg_frame1[] = { 0x5101, 0x5102, 0x5107, 0x5108, 0x5116, 0x5117, 0x5118, 0x5119, 0x511A, 0x5124, 0x5125, 0 };
+static const u16 cfg_frame1[] = { 0x5101, 0x5102, 0x5107, 0x5108, 0x5116, 0x5117, 0x5118, 0x5119, 0x511A, 0x5124, 0x5125, 0x512E, 0 };
 static const u16 cfg_frame2[] = { ZCL_ATTRID_PIR_OCCU2UNOCCU_DELAY, 0x5110, 0x5111, 0x5112, 0x5113, 0x5114, 0x5115, 0x5127, 0x5128, 0 };
 static const u16 cfg_frame3[] = { 0x511C, 0x511D, 0x511E, 0x511F, 0x5120, 0x5129, 0x512A, 0x512B, 0x512C, 0x512D, 0 };
 static const u16 * const cfg_frames[] = { cfg_frame1, cfg_frame2, cfg_frame3 };
@@ -1143,6 +1172,7 @@ void bed_button_report(void) {
 #endif
 	onoff_update(1);
 	bed_cfg_report(2000);	// settings too, after the presses (3 presses = calibration)
+	probe_arm(3000);	// radar health check too
 	if(has_report(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, ZCL_ATTRID_OCCUPANCY, 0))
 		return;	// app_set_thb_report() sends it
 	bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, ZCL_ATTRID_OCCUPANCY);

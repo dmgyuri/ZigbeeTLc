@@ -200,6 +200,12 @@ static u8 s_verify, s_ver_th, s_ver_mth, s_part;
 /* AT+R1 reply of the last full configuration: 0 not sent, 1 OK, 2 no OK (ERR / no reply) */
 u8 rc2417_r1_ack;
 static u8 s_r1_idx;		// index of AT+R1 in the command list, 0xff = none
+/* Radar health (user 2026-12-21: a radar hung overnight, only a long power removal helped):
+ * 1 = the radar did not answer (last configuration silent, or the "AT" probe got nothing) */
+u8 rc2417_fault;
+static u8 s_probe;		// "AT" probe running: any received byte = the radar is alive
+static u32 s_probe_t0;
+#define PROBE_WAIT_MS	1000
 #endif
 
 static u8 eff_th(void) {
@@ -345,6 +351,10 @@ static void cfg_start(u8 restart);
 
 static void cfg_done(void) {
 #if USE_BED_LOGIC
+	if(!s_cfg.silent)
+		rc2417_fault = 0;
+	else if(s_cal || s_part || s_cfg.tries + 1 >= CFG_TRIES)
+		rc2417_fault = 1;	// no answer, no more tries
 	if(s_cal || s_part) {	// keep the UART on: wait for "RUN"
 		s_part = 0;
 		s_run_wait = 1;
@@ -383,6 +393,24 @@ static void cfg_begin(u8 restart) {
 /* Main loop: advance the configuration. Never blocks longer than one command string (~2 ms at 115200). */
 void rc2417_task(void) {
 #if USE_BED_LOGIC
+	if(s_probe) {
+		int alive = 0;
+		while(rc2417_uart_getc() >= 0)
+			alive = 1;	// any answer counts (user): STOP, OK, RUN...
+		if(alive) {
+			s_probe = 0;
+			rc2417_fault = 0;
+			s_run_wait = 1;	// the radar stopped tracking for "AT": wait for its "RUN" (max 8 s)
+			s_run_w = 0;
+			s_run_t0 = clock_time();
+		} else if(clock_time_exceed(s_probe_t0, PROBE_WAIT_MS * 1000)) {
+			s_probe = 0;
+			rc2417_uart_deinit();
+			rc2417_fault = 1;
+			cfg_begin(0);	// silent: complete configuration (3 tries), clears the fault if it answers
+		}
+		return;
+	}
 	if(s_run_wait && s_cfg.state == CFG_IDLE) {
 		int c;
 		while((c = rc2417_uart_getc()) >= 0) {
@@ -472,7 +500,7 @@ void rc2417_task(void) {
 /* A configuration is running: the main loop must not enter low power. */
 u8 rc2417_busy(void) {
 #if USE_BED_LOGIC
-	if(s_cal || s_run_wait)
+	if(s_cal || s_run_wait || s_probe)
 		return 1;	// calibration, or waiting for "RUN": stay awake (UART by DMA)
 #endif
 	return s_cfg.state != CFG_IDLE;
@@ -481,7 +509,22 @@ u8 rc2417_busy(void) {
 #if USE_BED_LOGIC
 /* Calibration: configuration sent and the radar not yet back to tracking ("RUN") */
 u8 rc2417_cfg_running(void) {
-	return s_cfg.state != CFG_IDLE || s_run_wait;
+	return s_cfg.state != CFG_IDLE || s_run_wait || s_probe;
+}
+
+/* Health check: send "AT", any answer within 1 s = alive. Returns 0 if the radar is busy (try later). */
+u8 rc2417_probe(void) {
+	if(s_cal || s_cfg.state != CFG_IDLE || s_run_wait || s_probe || !s_rc2417_powered)
+		return 0;
+	rc2417_uart_init();
+	rc2417_uart_flush_rx();
+	if(!rc2417_uart_send_line("AT", RC2417_NO_VAL)) {
+		rc2417_uart_deinit();
+		return 0;
+	}
+	s_probe = 1;
+	s_probe_t0 = clock_time();
+	return 1;
 }
 
 /* Calibration step: configure zone 1 thresholds (the first call also sets fast timing, HOLD 1 s) */

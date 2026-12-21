@@ -574,6 +574,7 @@ const zclAttrInfo_t dhum_attrTbl[] =
 #define ZCL_ATTRID_VERIFY_HITS			0x512B	// UINT8, 1 s samples with OUT high within 30 s = presence
 #define ZCL_ATTRID_RADAR_R1_ACK			0x512C	// UINT8, AT+R1 reply: 0 not sent, 1 OK, 2 no OK (read only)
 #define ZCL_ATTRID_VERIFY_STATE			0x512D	// UINT8, verification running (read only, sent on change)
+#define ZCL_ATTRID_RADAR_FAULT			0x512E	// UINT8, radar did not answer: 0 ok, 1 fault (read only, sent on change)
 #endif
 
 zcl_occupancyAttr_t zcl_occupAttr = {
@@ -673,6 +674,7 @@ const zclAttrInfo_t occupancy_attrTbl[] = {
 	{ ZCL_ATTRID_VERIFY_HITS,          ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.verify_hits},
 	{ ZCL_ATTRID_RADAR_R1_ACK,         ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.radar_r1_ack},
 	{ ZCL_ATTRID_VERIFY_STATE,         ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.verify_state},
+	{ ZCL_ATTRID_RADAR_FAULT,          ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.radar_fault},
 #endif
 	{ ZCL_ATTRID_GLOBAL_CLUSTER_REVISION, ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ,  (u8*)&zcl_attr_global_clusterRevision},
 };
