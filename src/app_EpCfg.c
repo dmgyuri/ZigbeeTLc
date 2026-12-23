@@ -688,6 +688,7 @@ const zclAttrInfo_t occupancy_attrTbl[] = {
 	{ 0x5136,                          ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&rc2417_off_ms},	// not saved
 	{ 0x5137,                          ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.pc_faults},
 	{ 0x5138,                          ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.pc_recovered},
+	{ 0x5139,                          ZCL_DATA_TYPE_UINT32,  ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.pc_tries},
 #endif
 #endif
 #endif

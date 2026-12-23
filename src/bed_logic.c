@@ -1121,6 +1121,9 @@ static s32 stress_timer_cb(void *arg) {
 		if(rc2417_cfg_running())
 			return 0;
 		s_pc_pending = 0;
+		if(zcl_occupAttr.pc_tries < 100000000)
+			zcl_occupAttr.pc_tries = zcl_occupAttr.pc_tries * 10 + (rc2417_fault ? 0 : rc2417_cfg_try());
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5139);
 		if(!rc2417_fault) {
 			zcl_occupAttr.pc_recovered++;
 			bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5137);
@@ -1149,6 +1152,7 @@ static s32 stress_timer_cb(void *arg) {
 #if RADAR_PWR_FET
 		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5137);
 		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5138);
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5139);
 #endif
 		TL_ZB_TIMER_SCHEDULE(stress_led_cb, NULL, 10000);
 		s_stress_timer = NULL;
@@ -1188,7 +1192,7 @@ static const u16 cfg_frame3[] = { 0x511C, 0x511D, 0x511E, 0x511F, 0x5120, 0x5129
 #if RADAR_STRESS_TEST
 static const u16 cfg_frame4[] = { 0x5133, 0x5134, 0x5135,
 #if RADAR_PWR_FET
-	0x5137, 0x5138,
+	0x5137, 0x5138, 0x5139,
 #endif
 	0 };	// last radar bytes (up to 34 bytes alone)
 static const u16 * const cfg_frames[] = { cfg_frame1, cfg_frame2, cfg_frame3, cfg_frame4 };

@@ -239,6 +239,7 @@ typedef struct {
 #if RADAR_PWR_FET
 	u16 pc_faults;		// test build mode 12: radar faults (deaf, or no "RUN" even after AT+RESET)
 	u16 pc_recovered;	// test build mode 12: of these, fixed by a power-cycle through the FET
+	u32 pc_tries;		// test build mode 12: one decimal digit per fault, the try that fixed it (1..3), 0 = none
 #endif
 #endif
 	u8 cal_log[64];		// calibration trace, ZCL char string (len + "th:%high" per step, '|' = occupied phase)

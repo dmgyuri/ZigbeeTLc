@@ -34,7 +34,8 @@ extern u8 rc2417_stress_mode;	// 1..11, see sensor_rc2417.c
 u8 rc2417_uart_kept(void);	// mode 9: UART on, stay awake
 extern u16 rc2417_run_missing, rc2417_run_recovered;
 extern u16 rc2417_off_ms;	// power-cycle off time (test FET)
-void rc2417_power_cycle(void);	// power off rc2417_off_ms, then full configuration (up to 3 times while silent)	// modes 10/11: "RUN" missing / restored by the recovery
+void rc2417_power_cycle(void);
+u8 rc2417_cfg_try(void);	// try (1..3) of the last configuration	// power off rc2417_off_ms, then full configuration (up to 3 times while silent)	// modes 10/11: "RUN" missing / restored by the recovery
 void rc2417_stress_seq(u8 alt);
 void rc2417_rx_tail(u8 *zstr, u8 max);	// last received bytes as ZCL string
 #endif

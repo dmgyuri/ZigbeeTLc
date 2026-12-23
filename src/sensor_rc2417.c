@@ -248,6 +248,12 @@ static struct {
 	rc2417_cmd_t cmds[CFG_MAX_CMDS];
 } s_cfg;
 
+#if RADAR_PWR_FET
+static u32 s_bn_t0, s_bn_last;	// power-on, last byte of the start-up printout
+#define BN_MIN_MS	1500
+#define BN_MAX_MS	5000
+#define BN_QUIET_MS	300
+#endif
 static void cfg_wait(u8 state, u32 ms) {
 	s_cfg.state = state;
 	s_cfg.t0 = clock_time();
@@ -515,7 +521,8 @@ static void cfg_start(u8 restart) {
 		rc2417_uart_deinit();
 		rc2417_power_off_hw();
 #if RADAR_PWR_FET
-		cfg_wait(CFG_OFF_WAIT, rc2417_off_ms);
+		// growing off time: x1, x3, x10 for the 1st, 2nd, 3rd try
+		cfg_wait(CFG_OFF_WAIT, (u32)rc2417_off_ms * (s_cfg.tries == 0 ? 1 : (s_cfg.tries == 1 ? 3 : 10)));
 #else
 		cfg_wait(CFG_OFF_WAIT, 300);
 #endif
@@ -531,6 +538,10 @@ static void cfg_begin(u8 restart) {
 
 #if RADAR_PWR_FET
 u16 rc2417_off_ms = 1000;
+/* try of the last configuration, from 1 (with CFG_TRIES: the last one) */
+u8 rc2417_cfg_try(void) {
+	return s_cfg.tries + 1;
+}
 /* Stress test with the FET: power off for rc2417_off_ms, then a full configuration (again while silent,
  * CFG_TRIES in all); rc2417_fault shows the result */
 void rc2417_power_cycle(void) {
@@ -697,6 +708,10 @@ void rc2417_task(void) {
 		while((c = rc2417_uart_getc()) >= 0) {
 			s_cfg.w = (s_cfg.w << 8) | (u8)c;
 			if(s_cfg.state == CFG_BANNER) {
+#if RADAR_PWR_FET
+				s_bn_last = clock_time();	// wait for the whole start-up printout (see CFG_BANNER below)
+				continue;
+#endif
 				if((s_cfg.w & 0xffffff) == (('S' << 16) | ('W' << 8) | '=')) {
 					cfg_wait(CFG_PAUSE, 500);
 					return;
@@ -750,9 +765,25 @@ void rc2417_task(void) {
 			break;
 		}
 #endif
+#if RADAR_PWR_FET
+		s_bn_t0 = s_bn_last = clock_time();
+		cfg_wait(CFG_BANNER, 20);
+		break;
+#endif
 		cfg_wait(CFG_BANNER, 1000);
 		break;
 	case CFG_BANNER:	// no banner within 1 s: go on after the usual 500 ms
+#if RADAR_PWR_FET
+		/* FET test: the first command only after the start-up printout has ended (line quiet 300 ms, at
+		 * least 1.5 s after power-on, at most 5 s): an "AT" during the printout went unanswered (2026-12-23) */
+		if(!clock_time_exceed(s_bn_t0, BN_MAX_MS * 1000)
+			&& (!clock_time_exceed(s_bn_t0, BN_MIN_MS * 1000) || !clock_time_exceed(s_bn_last, BN_QUIET_MS * 1000))) {
+			cfg_wait(CFG_BANNER, 20);
+			break;
+		}
+		cfg_wait(CFG_PAUSE, 0);
+		break;
+#endif
 		cfg_wait(CFG_PAUSE, 500);
 		break;
 	case CFG_PAUSE:
