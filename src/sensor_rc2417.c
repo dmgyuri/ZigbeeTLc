@@ -162,6 +162,7 @@ enum {
 static struct {
 	u8 state;
 	u8 n, idx, attempt, silent, tries, start_failed;
+	u8 got;		// this command got a reply (OK, STOP or ERR): the radar is alive
 	u32 t0, wait_ms, w;
 	rc2417_cmd_t cmds[CFG_MAX_CMDS];
 } s_cfg;
@@ -345,7 +346,7 @@ static void cfg_next(u8 ok) {
 		rc2417_r1_ack = ok ? 1 : 2;
 #endif
 	if(!ok) {
-		if(s_cfg.idx == 0)
+		if(s_cfg.idx == 0 && !s_cfg.got)
 			s_cfg.silent = 1;	// AT+HOLD unanswered: don't wait 3 x 600 ms per command
 #if !USE_RC2412_CMDS	// RC2412: no AT+START at the end
 		if(s_cfg.idx == s_cfg.n - 1)
@@ -354,6 +355,7 @@ static void cfg_next(u8 ok) {
 	}
 	s_cfg.idx++;
 	s_cfg.attempt = 0;
+	s_cfg.got = 0;
 	cfg_wait(CFG_PAUSE, (ok ? 100 : 0) + c->post_ms);
 }
 
@@ -385,7 +387,7 @@ static void cfg_done(void) {
 /* Start configuring a powered radar (or power-cycle first when restart != 0). s_cfg.tries is not touched:
  * callers outside the silent retry use cfg_begin(). */
 static void cfg_start(u8 restart) {
-	s_cfg.idx = s_cfg.attempt = s_cfg.silent = s_cfg.start_failed = 0;
+	s_cfg.idx = s_cfg.attempt = s_cfg.silent = s_cfg.start_failed = s_cfg.got = 0;
 	if(restart) {
 		rc2417_uart_deinit();
 		rc2417_power_off_hw();
@@ -486,15 +488,18 @@ void rc2417_task(void) {
 	if(s_rec == REC_CFG)
 		rec_task();	// watches the configuration below
 	if(s_probe) {
-		int alive = 0;
-		while(rc2417_uart_getc() >= 0)
-			alive = 1;	// any answer counts (user): STOP, OK, RUN...
+		int alive = 0, c;
+		while((c = rc2417_uart_getc()) >= 0) {
+			s_run_w = (s_run_w << 8) | (u8)c;
+			/* an answer to "AT": OK, STOP or ERR. A radar repeating only "RUN" was hung (2026-12-21) */
+			if((s_run_w & 0xffff) == (('O' << 8) | 'K') || s_run_w == (((u32)'S' << 24) | ('T' << 16) | ('O' << 8) | 'P')
+				|| (s_run_w & 0xffffff) == (('E' << 16) | ('R' << 8) | 'R'))
+				alive = 1;
+		}
 		if(alive) {
 			s_probe = 0;
 			rc2417_fault = 0;
-			s_run_wait = 1;	// the radar stopped tracking for "AT": wait for its "RUN" (max 8 s)
-			s_run_w = 0;
-			s_run_t0 = clock_time();
+			rc2417_uart_deinit();	// v0152: no wait for "RUN" (kept MCU and radar at 7-8 mA); bed_logic ignores OUT 8 s
 		} else if(clock_time_exceed(s_probe_t0, PROBE_WAIT_MS * 1000)) {
 			s_probe = 0;
 			rc2417_uart_deinit();
@@ -532,9 +537,11 @@ void rc2417_task(void) {
 					return;
 				}
 			} else if((s_cfg.w & 0xffff) == (('O' << 8) | 'K')) {
+				s_cfg.got = 1;
 				cfg_next(1);
 				return;
 			} else if(s_cfg.w == (((u32)'S' << 24) | ('T' << 16) | ('O' << 8) | 'P')) {
+				s_cfg.got = 1;
 #if USE_RC2412_CMDS
 				// "STOP" (radar enters configuration mode): try again after 100 ms (sent at once, the
 				// repeated command was sometimes garbled: "AT+ERR")
@@ -547,6 +554,7 @@ void rc2417_task(void) {
 			}
 #if USE_RC2412_CMDS
 			else if((s_cfg.w & 0xffffff) == (('E' << 16) | ('R' << 8) | 'R')) {
+				s_cfg.got = 1;
 				s_cfg.t0 = clock_time();	// "AT+ERR": command garbled or refused, again after 100 ms
 				s_cfg.wait_ms = 100;
 				break;
@@ -582,7 +590,9 @@ void rc2417_task(void) {
 			cfg_send_current();
 		break;
 	case CFG_REPLY:		// timeout or "STOP"
-		if(++s_cfg.attempt < 3)
+		/* a STOP/ERR answer is not a failure: more attempts then (a single missed OK made a live
+		 * radar "silent" in the stress test 2026-12-23) */
+		if(++s_cfg.attempt < (s_cfg.got ? 6 : 3))
 			cfg_send_current();
 		else
 			cfg_next(0);
@@ -616,6 +626,7 @@ u8 rc2417_probe(void) {
 		return 0;
 	}
 	s_probe = 1;
+	s_run_w = 0;
 	s_probe_t0 = clock_time();
 	return 1;
 }

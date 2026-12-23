@@ -86,12 +86,12 @@ Elem behelyezése után a LED az elemfeszültséget villogja: 3,2 V vagy több =
 | 0x5126 | char string | kalibrációs napló: „w<mp>” = mikor lett csendes a radar, utána lépésenként „küszöb:%”, „|” után a foglalt rész | – |
 | 0x5127 | uint16 | IN_BED-ben a radar kimenetének ennyi mp-ig folyamatosan alacsonynak kell lennie, mielőtt az OFF_BED-ellenőrzés indul (mozdulatlan alvót a radar időnként elveszít) | 30 |
 | 0x5128 | uint8 | OFF_BED után ennyi percig a radar jelenléte azonnal ellenőrzést indít (nincs 60 mp-es csendidő), így egy tévesen kiesett alvó gyorsan visszakerül IN_BED-be; 0 = ki | 15 |
-| 0x5129 | uint8 | OFF_BED-ellenőrzés, perc: ha IN_BED-ben a mérés üres ágyat talál, a radar érzékenyebb beállításra vált, és csak ennyi perc jelenlét nélküli idő után jön OFF_BED; 0 = ki (azonnali OFF_BED, mint régen) | 2 |
-| 0x512A | uint8 | R1TH az ellenőrzés alatt (MR1TH = ez + 2), 0 = automatikus: kalibrált egységen 511F + 1, különben 9; sosem kevésbé érzékeny a normálnál | 0 |
+| 0x5129 | uint8 | OFF_BED-ellenőrzés, perc: ha IN_BED-ben a mérés üres ágyat talál, az OFF_BED csak ennyi perc jelenlét nélküli figyelés után jön (v0152-től a radar beállításai nem változnak közben); 0 = ki | 2 |
+| 0x512A | uint8 | v0152-től nem használt (v0145–v0151: R1TH az ellenőrzés alatt) | 0 |
 | 0x512B | uint8 | jelenlét az ellenőrzés alatt = a radar kimenete az utolsó 30 másodpercenkénti mintából legalább ennyiben magas (1..30) | 5 |
 | 0x512C | uint8 | az AT+R1 parancs válasza a legutóbbi teljes konfigurációnál (csak olvasható): 0 nem ment ki, 1 OK, 2 nem jött OK | – |
 | 0x512D | uint8 | ellenőrzés fut (csak olvasható, változáskor elküldve): 0 nem, 1 igen | 0 |
-| 0x512E | uint8 | radar hiba (csak olvasható, változáskor nyugtázva elküldve): 0 = válaszol, 1 = nem válaszolt az AT-ellenőrzésre vagy a konfigurálásra. Ellenőrzés 30 percenként és gombnyomás után 3 mp-cel: „AT”, bármilyen válasz 1 mp-en belül elég; hibánál teljes újrakonfigurálás (3 próba) | 0 |
+| 0x512E | uint8 | radar hiba (csak olvasható, változáskor nyugtázva elküldve): 0 = válaszol, 1 = nem válaszolt. Ellenőrzés gombnyomás után 3 mp-cel („AT”, OK/STOP/ERR kell 1 mp-en belül, a puszta RUN nem elég) és minden konfiguráláskor; v0150–v0151 30 percenként is. Hibánál helyreállítási kör (0x512F) | 0 |
 | 0x512F | uint8 | melyik helyreállító lépés után szólalt meg újra a néma radar (kísérleti; csak olvasható, változáskor elküldve): 0 = még nem volt, 1 = AT+RESET, 2 = BREAK (TX 1 mp-ig alacsony), 3 = teljes újrakonfigurálás, 255 = egyik sem | 0 |
 | 0x5114 | bool | diagnosztika: 0x0000 bit1 = PIR, bit2 = radar OUT élőben (nem mentődik) | 0 |
 
@@ -109,11 +109,11 @@ ZbBind {"Device":"0x1234","Cluster":"0x0406"}
 
 Build: `make_bed_stress.sh`. 30 mp-enként felváltva be- és kikapcsolja az OFF_BED-ellenőrzés radarbeállításait (ugyanaz a rövid AT-sorozat, mint a normál firmware-ben: AT, HOLD, MR1TH, R1TH, STIME, ONTH, majd RUN-ra vár). Ha a radar nem válaszol OK-val (néma, vagy csak RUN-t ismétel), a teszt leáll, nem próbálja feléleszteni, és a LED 10 mp-enként röviden felvillan. 0x5130 = elküldött sorozatok (óránként és gombnyomásra elküldve), 0x5131 = hány mp-cel az indulás után némult el (0 = még nem). Az ágylogika fut, az AT-ellenőrzés és a helyreállítás ki van kapcsolva, az 5129 alapból 0.
 
-### OFF_BED-ellenőrzés (v0145-től)
+### OFF_BED-ellenőrzés (v0145-től, v0152-től radarparancs nélkül)
 
-Ha IN_BED-ben a radar elveszíti az alvót, és az ellenőrző mérés is üres ágyat talál, az OFF_BED nem jön azonnal. A radar érzékenyebb küszöbre (0x512A), gyors üres-szoba mérésre (STIME 200 ms) és rövid tartásra vált, és a firmware másodpercenként megnézi a kimenetét. Ha 30 mp-en belül legalább 0x512B mintában jelenlétet lát, marad az IN_BED, és visszaáll a normál, takarékos beállítás és ellenőrzés. Ha 0x5129 percig (alap: 2) nem lát jelenlétet, jön az OFF_BED, és szintén visszaáll a normál beállítás. Az ellenőrzés állapota a 0x512D-ben látszik.
+Ha IN_BED-ben a radar elveszíti az alvót, és az ellenőrző mérés is üres ágyat talál, az OFF_BED nem jön azonnal: a firmware 0x5129 percig (alap: 2) másodpercenként figyeli a radar kimenetét. Ha 30 mp-en belül legalább 0x512B mintában jelenlétet lát, marad az IN_BED. Ha nem, jön az OFF_BED. A v0145–v0151 ilyenkor érzékenyebb beállításra kapcsolta a radart; minden ilyen átkonfigurálás kb. 5 mp-ig 7–8 mA-t vett fel, és a radarok lefagytak (mérés 2026-12-23), ezért ez kikerült. A radarral csak induláskor, kalibráláskor, beállítás-átíráskor és gombnyomás után beszél a firmware.
 
-Teszt: feküdj be, várd meg az IN_BED-et, kelj fel, és menj ki a szobából. Az OFF_BED kb. 3 perc múlva jön (30 mp csend + mérés + 2 perc). Ha nem jön, az üres ágyat is foglaltnak látja: írd a 0x512A-t eggyel nagyobbra (pl. `"0406/512A%20":10`).
+Teszt: feküdj be, várd meg az IN_BED-et, kelj fel, és menj ki a szobából. Az OFF_BED kb. 3 perc múlva jön (30 mp csend + mérés + 2 perc).
 
 ### Alapértékek minden flashelés után (v0144-től)
 

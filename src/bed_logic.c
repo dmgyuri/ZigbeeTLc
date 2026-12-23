@@ -100,7 +100,6 @@ static void probe_arm(u32 ms);
 #if RADAR_STRESS_TEST
 static void stress_start(void);
 #endif
-#define PROBE_PERIOD_MS		(30 * 60 * 1000)	// radar health check period (user: at least every 30 min)
 
 /* Reporting entry for this attribute: with on_change it counts when it reports changes,
  * else only when a button press makes it report (minInterval > 0, see app_set_thb_report) */
@@ -253,12 +252,12 @@ static void hb_arm(void) {
  * OFF_BED verification (0x5129 min, 0 = off)
  *
  * A still sleeper drops out of the radar at the normal thresholds now and then. So when a check finds
- * the bed empty in IN_BED, OFF_BED is not reported at once: the radar gets more sensitive zone 1
- * thresholds (0x512A, auto = calibration empty-bed limit + 1, else DEF_VERIFY_TH; MR1TH 2 higher),
- * a fast empty-room scan (STIME 200 ms) and a short hold, so OUT follows single detections.
- * OUT is sampled every second; presence = OUT high in at least 0x512B samples of the last 30 s
- * (a single noise blip is one or two samples). Presence ends the verification: IN_BED kept, normal
- * settings and checks again. OFF_BED after 0x5129 min without presence, then the normal settings too.
+ * the bed empty in IN_BED, OFF_BED is not reported at once: OUT is sampled every second for 0x5129
+ * min; presence = OUT high in at least 0x512B samples of the last 30 s. Presence ends the
+ * verification (IN_BED kept, normal checks again), OFF_BED after 0x5129 min without presence.
+ * v0152: no radar commands any more (v0145..v0151 switched the radar to sensitive settings here:
+ * every runtime reconfiguration kept the MCU and the radar at 7-8 mA for ~5 s, and the radars hung,
+ * user's measurements 2026-12-23). 0x512A is not used.
  */
 #define VERIFY_TICK_MS		1000
 #define VERIFY_SKIP_MS		4000	// after (re)configuration: the radar reports a short presence after a restart
@@ -267,7 +266,14 @@ static u8 s_verify;			// 1 = verification running
 static u32 s_verify_hits;	// bit i = OUT high i s ago (last 30 samples)
 static u16 s_verify_left;	// s without presence until OFF_BED
 static u16 s_verify_skip;	// samples ignored after a reconfiguration
-static u32 s_radar_cfg_t;	// last time the radar was being configured
+static ev_timer_event_t *s_settle_timer;	// running: the radar was just configured/checked, OUT not valid
+static u8 s_cfg_was_running;
+#define RADAR_SETTLE_MS		8000	// after commands the radar resumes tracking ("RUN") only after a while
+
+static s32 settle_timer_cb(void *arg) {
+	s_settle_timer = NULL;
+	return -1;
+}
 
 static void verify_state_send(void) {
 	if(zcl_occupAttr.verify_state != s_verify) {
@@ -276,22 +282,9 @@ static void verify_state_send(void) {
 	}
 }
 
-static u8 verify_th(void) {
-	u8 th = zcl_occupAttr.verify_th;
-	if(!th)
-		th = zcl_occupAttr.cal_empty ? zcl_occupAttr.cal_empty + 1 : DEF_VERIFY_TH;
-	u8 normal = zcl_occupAttr.zone1_s_thres ? zcl_occupAttr.zone1_s_thres : DEF_RC2417_ZONE1_S_THRES;
-	if(th > normal)
-		th = normal;	// never less sensitive than normal
-	if(th < 1)
-		th = 1;
-	return th;
-}
-
 static void verify_radar(u8 on) {
-	u8 th = verify_th();
-	rc2417_verify_set(on, th, th + 2);
-	s_verify_skip = VERIFY_SKIP_MS / VERIFY_TICK_MS;
+	(void)on;	// v0152: the radar keeps its settings (no runtime AT commands)
+	s_verify_skip = 0;
 }
 
 static void verify_stop(void) {
@@ -883,7 +876,6 @@ void task_pir(void) {
 #if USE_BED_LIGHT
 		light_arm();
 #endif
-		probe_arm(PROBE_PERIOD_MS);	// the boot configuration checks the radar already
 #if RADAR_STRESS_TEST
 		stress_start();
 #endif
@@ -898,7 +890,12 @@ void task_pir(void) {
 		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x512F);	// acknowledged
 	}
 	if(rc2417_cfg_running())
-		s_radar_cfg_t = clock_time();	// radar being configured: its OUT is not valid yet
+		s_cfg_was_running = 1;	// radar being configured: its OUT is not valid yet
+	else if(s_cfg_was_running) {	// commands over: OUT valid again after RADAR_SETTLE_MS (MCU may sleep)
+		s_cfg_was_running = 0;
+		timer_cancel(&s_settle_timer);
+		s_settle_timer = TL_ZB_TIMER_SCHEDULE(settle_timer_cb, NULL, RADAR_SETTLE_MS);
+	}
 	if(s_cal.state != CAL_IDLE)
 		return;	// calibration running: bed logic paused
 	u8 pir_on = gpio_read(GPIO_PIR) ? PIR_ON : !PIR_ON;
@@ -912,8 +909,8 @@ void task_pir(void) {
 	/* The radar runs all the time: when it stops seeing presence while IN_BED, check at once
 	 * instead of waiting for the heartbeat (leaving the bed can be quicker than the radar's hold). */
 	u8 out = rc2417_read_out();
-	if(rc2417_cfg_running())
-		out = s_last_out;	// configuration or "AT" check: the radar stops tracking, OUT not valid
+	if(rc2417_cfg_running() || s_settle_timer)
+		out = s_last_out;	// configuration or "AT" check (and RADAR_SETTLE_MS after): OUT not valid
 	if(s_verify)
 		;	// verification: verify_timer_cb samples OUT
 	else if(s_last_out && !out && s_in_bed && s_meas == MEAS_IDLE && !s_quiet_timer && !s_leave_timer) {
@@ -930,7 +927,7 @@ void task_pir(void) {
 	/* (not for 4 s after a configuration: the radar reports a short presence after a restart,
 	 * e.g. when the verification settings are taken back at OFF_BED) */
 	if(zcl_occupAttr.bed_radar_only && zcl_occupAttr.radar_en && !s_in_bed && s_meas == MEAS_IDLE
-		&& clock_time_exceed(s_radar_cfg_t, VERIFY_SKIP_MS * 1000)) {
+) {
 		/* level, not edge: a rising edge during the 4 s after a configuration (e.g. at boot, someone
 		 * in the room) was lost, and an OUT staying high never gave another one -> never IN_BED
 		 * (new unit 0x1250, 2026-12-20) */
@@ -975,8 +972,7 @@ void bed_cfg_changed(void) {
 			verify_stop();	// switched off: back to the normal checks
 			if(s_in_bed)
 				hb_arm();
-		} else
-			rc2417_verify_set(1, verify_th(), verify_th() + 2);	// new verify threshold
+		}
 	}
 
 #if USE_BED_LIGHT
@@ -1090,18 +1086,21 @@ static void light_arm(void) {
 #endif
 
 /*******************************************************************
- * Radar health check (user 2026-12-21): "AT" every PROBE_PERIOD_MS and after a button press,
+ * Radar health check (user 2026-12-21): "AT" after a button press (v0150/v0151 also every 30 min),
  * any answer = alive; otherwise 0x512E = 1 (sent acknowledged) and a complete configuration.
  */
 #define PROBE_RETRY_MS		60000	// radar busy (configuration, check, verification): later
 static ev_timer_event_t *s_probe_timer;
 
 static s32 probe_timer_cb(void *arg) {
-	if(!zcl_occupAttr.radar_en)
-		return PROBE_PERIOD_MS;
+	if(!zcl_occupAttr.radar_en) {
+		s_probe_timer = NULL;
+		return -1;
+	}
 	if(s_cal.state != CAL_IDLE || s_meas != MEAS_IDLE || !rc2417_probe())
 		return PROBE_RETRY_MS;
-	return PROBE_PERIOD_MS;
+	s_probe_timer = NULL;
+	return -1;	// v0152: only after a button press (no periodic check: each one costs ~1 s awake + radar)
 }
 
 static void probe_arm(u32 ms) {
