@@ -677,6 +677,10 @@ const zclAttrInfo_t occupancy_attrTbl[] = {
 	{ ZCL_ATTRID_VERIFY_STATE,         ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.verify_state},
 	{ ZCL_ATTRID_RADAR_FAULT,          ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.radar_fault},
 	{ ZCL_ATTRID_RADAR_RECOVER,        ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.radar_recover},
+#if RADAR_STRESS_TEST
+	{ 0x5130,                          ZCL_DATA_TYPE_UINT32,  ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.stress_cycles},
+	{ 0x5131,                          ZCL_DATA_TYPE_UINT32,  ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.stress_fail_s},
+#endif
 #endif
 	{ ZCL_ATTRID_GLOBAL_CLUSTER_REVISION, ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ,  (u8*)&zcl_attr_global_clusterRevision},
 };

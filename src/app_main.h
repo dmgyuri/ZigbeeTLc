@@ -230,6 +230,10 @@ typedef struct {
 	u8 verify_state;	// verification running (read only, sent on change): 0 no, 1 yes
 	u8 radar_fault;		// radar did not answer (read only, sent on change): 0 ok, 1 fault
 	u8 radar_recover;	// recovery step that brought it back: 0 -, 1 AT+RESET, 2 BREAK, 3 configuration, 255 none
+#if RADAR_STRESS_TEST
+	u32 stress_cycles;	// test build: verification sequences sent to the radar
+	u32 stress_fail_s;	// test build: s after boot when the radar stopped answering, 0 = not yet
+#endif
 	u8 cal_log[64];		// calibration trace, ZCL char string (len + "th:%high" per step, '|' = occupied phase)
 	u8 cal_progress;	// calibration progress, sent at each change (not saved): 1 empty phase,
 						// 2 occupied phase, 100 done ok, 0 failed (bed.zb shows it as Humidity)

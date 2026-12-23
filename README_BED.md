@@ -105,6 +105,10 @@ ZbSend {"Device":"0x1234","Read":{"0406/0000":1}}
 ZbBind {"Device":"0x1234","Cluster":"0x0406"}
 ```
 
+### Radar-terhelési teszt (külön tesztfirmware: ZG204ZM_BED_STRESS_*.bin, NEM normál használatra)
+
+Build: `make_bed_stress.sh`. 30 mp-enként felváltva be- és kikapcsolja az OFF_BED-ellenőrzés radarbeállításait (ugyanaz a rövid AT-sorozat, mint a normál firmware-ben: AT, HOLD, MR1TH, R1TH, STIME, ONTH, majd RUN-ra vár). Ha a radar nem válaszol OK-val (néma, vagy csak RUN-t ismétel), a teszt leáll, nem próbálja feléleszteni, és a LED 10 mp-enként röviden felvillan. 0x5130 = elküldött sorozatok (óránként és gombnyomásra elküldve), 0x5131 = hány mp-cel az indulás után némult el (0 = még nem). Az ágylogika fut, az AT-ellenőrzés és a helyreállítás ki van kapcsolva, az 5129 alapból 0.
+
 ### OFF_BED-ellenőrzés (v0145-től)
 
 Ha IN_BED-ben a radar elveszíti az alvót, és az ellenőrző mérés is üres ágyat talál, az OFF_BED nem jön azonnal. A radar érzékenyebb küszöbre (0x512A), gyors üres-szoba mérésre (STIME 200 ms) és rövid tartásra vált, és a firmware másodpercenként megnézi a kimenetét. Ha 30 mp-en belül legalább 0x512B mintában jelenlétet lát, marad az IN_BED, és visszaáll a normál, takarékos beállítás és ellenőrzés. Ha 0x5129 percig (alap: 2) nem lát jelenlétet, jön az OFF_BED, és szintén visszaáll a normál beállítás. Az ellenőrzés állapota a 0x512D-ben látszik.

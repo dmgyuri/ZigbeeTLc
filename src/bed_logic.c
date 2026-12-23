@@ -97,6 +97,9 @@ static void occ_update(void) {
 static void bed_send_attr(u16 cluster, u16 attr);
 static void state_send(void);
 static void probe_arm(u32 ms);
+#if RADAR_STRESS_TEST
+static void stress_start(void);
+#endif
 #define PROBE_PERIOD_MS		(30 * 60 * 1000)	// radar health check period (user: at least every 30 min)
 
 /* Reporting entry for this attribute: with on_change it counts when it reports changes,
@@ -881,6 +884,9 @@ void task_pir(void) {
 		light_arm();
 #endif
 		probe_arm(PROBE_PERIOD_MS);	// the boot configuration checks the radar already
+#if RADAR_STRESS_TEST
+		stress_start();
+#endif
 	}
 	zcl_occupAttr.radar_r1_ack = rc2417_r1_ack;
 	if(zcl_occupAttr.radar_fault != rc2417_fault) {
@@ -1099,9 +1105,58 @@ static s32 probe_timer_cb(void *arg) {
 }
 
 static void probe_arm(u32 ms) {
+#if RADAR_STRESS_TEST
+	return;	// test build: no checks, no recovery (the hung state must stay measurable)
+#endif
 	timer_cancel(&s_probe_timer);
 	s_probe_timer = TL_ZB_TIMER_SCHEDULE(probe_timer_cb, NULL, ms);
 }
+
+#if RADAR_STRESS_TEST
+/*******************************************************************
+ * Radar stress test (separate test build, user 2026-12-23): does the OFF_BED verification's runtime
+ * reconfiguration hang the radar? Every STRESS_PERIOD_MS the verification settings are switched on or
+ * off (the same partial AT sequence as v0145+: AT, HOLD, MR1TH, R1TH, STIME, ONTH, then "RUN").
+ * The radar not answering "OK" (silent, or only repeating "RUN") = hung: the test stops, no recovery,
+ * the LED flashes briefly every 10 s. 0x5130 = sequences sent, 0x5131 = s after boot at the hang.
+ */
+#define STRESS_PERIOD_MS	30000
+#define STRESS_REPORT_EVERY	120		// cycles (1 h): progress report of 0x5130
+static ev_timer_event_t *s_stress_timer;
+static u32 s_stress_ticks;
+static u8 s_stress_on;
+
+static s32 stress_led_cb(void *arg) {
+	light_blink_start(1, 30, 30);	// short flash: radar hung
+	return 0;
+}
+
+static s32 stress_timer_cb(void *arg) {
+	s_stress_ticks++;
+	if(zcl_occupAttr.stress_fail_s)
+		return -1;	// hung: stopped
+	if(rc2417_fault) {
+		zcl_occupAttr.stress_fail_s = s_stress_ticks * (STRESS_PERIOD_MS / 1000);
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5130);
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5131);
+		TL_ZB_TIMER_SCHEDULE(stress_led_cb, NULL, 10000);
+		s_stress_timer = NULL;
+		return -1;
+	}
+	if(rc2417_cfg_running() || s_cal.state != CAL_IDLE)
+		return 0;	// previous sequence (or a calibration) still running
+	s_stress_on ^= 1;
+	rc2417_verify_set(s_stress_on, 9, 11);
+	zcl_occupAttr.stress_cycles++;
+	if(zcl_occupAttr.stress_cycles % STRESS_REPORT_EVERY == 0)
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5130);
+	return 0;
+}
+
+static void stress_start(void) {
+	s_stress_timer = TL_ZB_TIMER_SCHEDULE(stress_timer_cb, NULL, STRESS_PERIOD_MS);
+}
+#endif
 
 /*******************************************************************
  * Settings report: all settings of cluster 0x0406 in a few report frames, so the coordinator
@@ -1110,7 +1165,11 @@ static void probe_arm(u32 ms) {
  */
 static const u16 cfg_frame1[] = { 0x5101, 0x5102, 0x5107, 0x5108, 0x5116, 0x5117, 0x5118, 0x5119, 0x511A, 0x5124, 0x5125, 0x512E, 0x512F, 0 };
 static const u16 cfg_frame2[] = { ZCL_ATTRID_PIR_OCCU2UNOCCU_DELAY, 0x5110, 0x5111, 0x5112, 0x5113, 0x5114, 0x5115, 0x5127, 0x5128, 0 };
-static const u16 cfg_frame3[] = { 0x511C, 0x511D, 0x511E, 0x511F, 0x5120, 0x5129, 0x512A, 0x512B, 0x512C, 0x512D, 0 };
+static const u16 cfg_frame3[] = { 0x511C, 0x511D, 0x511E, 0x511F, 0x5120, 0x5129, 0x512A, 0x512B, 0x512C, 0x512D,
+#if RADAR_STRESS_TEST
+	0x5130, 0x5131,
+#endif
+	0 };
 static const u16 * const cfg_frames[] = { cfg_frame1, cfg_frame2, cfg_frame3 };
 #define CFG_FRAMES	(sizeof(cfg_frames) / sizeof(cfg_frames[0]))
 #define CFG_FRAME_MAX	14
