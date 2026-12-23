@@ -1108,6 +1108,8 @@ static s32 stress_led_cb(void *arg) {
 
 static s32 stress_timer_cb(void *arg) {
 	s_stress_ticks++;
+	zcl_occupAttr.run_missing = rc2417_run_missing;
+	zcl_occupAttr.run_recovered = rc2417_run_recovered;
 	if(zcl_occupAttr.stress_fail_s)
 		return -1;	// hung: stopped
 	if(rc2417_fault) {
@@ -1116,6 +1118,8 @@ static s32 stress_timer_cb(void *arg) {
 		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5130);
 		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5131);
 		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5133);
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5134);
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5135);
 		TL_ZB_TIMER_SCHEDULE(stress_led_cb, NULL, 10000);
 		s_stress_timer = NULL;
 		return -1;
@@ -1123,7 +1127,7 @@ static s32 stress_timer_cb(void *arg) {
 	if(rc2417_cfg_running() || s_cal.state != CAL_IDLE)
 		return 0;	// previous sequence (or a calibration) still running
 	s_stress_on ^= 1;
-	rc2417_stress_mode = (zcl_occupAttr.verify_th >= 1 && zcl_occupAttr.verify_th <= 9) ? zcl_occupAttr.verify_th : 5;
+	rc2417_stress_mode = (zcl_occupAttr.verify_th >= 1 && zcl_occupAttr.verify_th <= 11) ? zcl_occupAttr.verify_th : 5;
 	rc2417_stress_seq(s_stress_on);
 	zcl_occupAttr.stress_cycles++;
 	if(zcl_occupAttr.stress_cycles % STRESS_REPORT_EVERY == 0)
@@ -1149,7 +1153,7 @@ static const u16 cfg_frame3[] = { 0x511C, 0x511D, 0x511E, 0x511F, 0x5120, 0x5129
 #endif
 	0 };
 #if RADAR_STRESS_TEST
-static const u16 cfg_frame4[] = { 0x5133, 0 };	// last radar bytes (up to 34 bytes alone)
+static const u16 cfg_frame4[] = { 0x5133, 0x5134, 0x5135, 0 };	// last radar bytes (up to 34 bytes alone)
 static const u16 * const cfg_frames[] = { cfg_frame1, cfg_frame2, cfg_frame3, cfg_frame4 };
 #else
 static const u16 * const cfg_frames[] = { cfg_frame1, cfg_frame2, cfg_frame3 };
@@ -1204,6 +1208,8 @@ static s32 cfg_timer_cb(void *arg) {
 void bed_cfg_report(u32 ms) {
 #if RADAR_STRESS_TEST
 	rc2417_rx_tail(zcl_occupAttr.stress_rx, sizeof(zcl_occupAttr.stress_rx) - 2);	// current last radar bytes
+	zcl_occupAttr.run_missing = rc2417_run_missing;
+	zcl_occupAttr.run_recovered = rc2417_run_recovered;
 #endif
 	timer_cancel(&s_cfg_timer);
 	s_cfg_frame = 0;

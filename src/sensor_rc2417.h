@@ -30,8 +30,9 @@ extern u8 rc2417_r1_ack;		// AT+R1 reply: 0 not sent, 1 OK, 2 no OK
 extern u8 rc2417_fault;			// 1 = the radar did not answer
 extern u8 rc2417_recover_step;	// recovery step that brought it back: 1 AT+RESET, 2 BREAK, 3 configuration, 255 none
 #if RADAR_STRESS_TEST
-extern u8 rc2417_stress_mode;	// 1..9, see sensor_rc2417.c
+extern u8 rc2417_stress_mode;	// 1..11, see sensor_rc2417.c
 u8 rc2417_uart_kept(void);	// mode 9: UART on, stay awake
+extern u16 rc2417_run_missing, rc2417_run_recovered;	// modes 10/11: "RUN" missing / restored by the recovery
 void rc2417_stress_seq(u8 alt);
 void rc2417_rx_tail(u8 *zstr, u8 max);	// last received bytes as ZCL string
 #endif

@@ -682,6 +682,8 @@ const zclAttrInfo_t occupancy_attrTbl[] = {
 	{ 0x5131,                          ZCL_DATA_TYPE_UINT32,  ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.stress_fail_s},
 	{ 0x5132,                          ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.verify_th},	// test mode, saved in the (unused) 0x512A field
 	{ 0x5133,                          ZCL_DATA_TYPE_CHAR_STR, ACCESS_CONTROL_READ, (u8*)zcl_occupAttr.stress_rx},
+	{ 0x5134,                          ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.run_missing},
+	{ 0x5135,                          ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.run_recovered},
 #endif
 #endif
 	{ ZCL_ATTRID_GLOBAL_CLUSTER_REVISION, ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ,  (u8*)&zcl_attr_global_clusterRevision},
