@@ -91,8 +91,8 @@ Elem behelyezése után a LED az elemfeszültséget villogja: 3,2 V vagy több =
 | 0x512B | uint8 | jelenlét az ellenőrzés alatt = a radar kimenete az utolsó 30 másodpercenkénti mintából legalább ennyiben magas (1..30) | 5 |
 | 0x512C | uint8 | az AT+R1 parancs válasza a legutóbbi teljes konfigurációnál (csak olvasható): 0 nem ment ki, 1 OK, 2 nem jött OK | – |
 | 0x512D | uint8 | ellenőrzés fut (csak olvasható, változáskor elküldve): 0 nem, 1 igen | 0 |
-| 0x512E | uint8 | radar hiba (csak olvasható, változáskor nyugtázva elküldve): 0 = válaszol, 1 = egy konfigurálásnál (indulás, átírás, kalibrálás) nem válaszolt. v0153-tól nincs külön AT-ellenőrzés (v0150–v0152: 30 percenként / gombnyomásra; már egyetlen futás közbeni AT is elronthatja a radar parancsfogadását) | 0 |
-| 0x512F | uint8 | helyreállítási kör eredménye (v0151–v0152; v0153-tól nem indul) | 0 |
+| 0x512E | uint8 | radar hiba (csak olvasható, változáskor nyugtázva elküldve): 0 = válaszol, 1 = egy konfigurálásnál (indulás, átírás, kalibrálás) nem válaszolt, vagy (v0154-től) utána AT+RESET-tel sem tért vissza mérésbe (nincs „RUN”). v0153-tól nincs külön AT-ellenőrzés (v0150–v0152: 30 percenként / gombnyomásra; már egyetlen futás közbeni AT is elronthatja a radar parancsfogadását) | 0 |
+| 0x512F | uint8 | v0154-től: 1 = egy konfigurálás után elmaradt a „RUN” (a radar parancsmódban maradt, nem mért), és az azonnali AT+RESET visszahozta; 255 = az AT+RESET sem hozta vissza (ekkor 512E = 1). Minden konfigurálás (indulás, beállítás írása, kalibrálási lépés) után 8 mp-ig figyeli a RUN-t; máskor nem szól a radarhoz. (v0151–v0152: helyreállítási kör eredménye) | 0 |
 | 0x5114 | bool | diagnosztika: 0x0000 bit1 = PIR, bit2 = radar OUT élőben (nem mentődik) | 0 |
 
 Tasmota példák (a `0x1234` helyére az eszköz címe vagy neve kerül):

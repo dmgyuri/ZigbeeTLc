@@ -117,11 +117,20 @@ static u8 s_uart_on;
 /* Modes 10 / 11: AT only (as 1), and when "RUN" does not come within 8 s: AT+RESET (10) or AT+ONTH (11) at
  * once, then 8 s more for "RUN"; still none = fault (test stops) */
 #define RUN_WATCH()	(rc2417_stress_mode == 10 || rc2417_stress_mode == 11)
-static u8 s_run_rec;
-u16 rc2417_run_missing, rc2417_run_recovered;
 u8 rc2417_uart_kept(void) {
 	return UART_KEEP() && s_uart_on;
 }
+#endif
+
+#if USE_BED_LOGIC
+#if !RADAR_STRESS_TEST
+/* v0154: after every configuration (boot, setting write, calibration step) "RUN" is awaited for 8 s; without
+ * it the radar stays in command mode and does not measure (OUT frozen; stress test 2026-12-23). Then
+ * AT+RESET at once (it brought "RUN" back in the stress test), 8 s more; still none = fault (0x512E). */
+#define RUN_WATCH()	1
+#endif
+static u8 s_run_rec;	// AT+RESET sent for a missing "RUN"
+u16 rc2417_run_missing, rc2417_run_recovered;
 #endif
 
 static void rc2417_uart_init(void) {
@@ -466,8 +475,10 @@ static void cfg_done(void) {
 		rc2417_fault = 0;
 	else if(s_cal || s_part || s_cfg.tries + 1 >= CFG_TRIES)
 		rc2417_fault = 1;	// no answer, no more tries
-	if(s_cal || s_part) {	// keep the UART on: wait for "RUN"
+	if(s_cal || s_part || !(s_cfg.silent || s_cfg.start_failed) || s_cfg.tries + 1 >= CFG_TRIES) {
+		// keep the UART on: wait for "RUN" (also after boot and setting writes since v0154)
 		s_part = 0;
+		s_run_rec = 0;
 		s_run_wait = 1;
 		s_run_w = 0;
 		s_run_t0 = clock_time();
@@ -613,36 +624,36 @@ void rc2417_task(void) {
 		while((c = rc2417_uart_getc()) >= 0) {
 			s_run_w = (s_run_w << 8) | (u8)c;
 			if((s_run_w & 0xffffff) == (('R' << 16) | ('U' << 8) | 'N')) {
-#if RADAR_STRESS_TEST
 				if(s_run_rec) {
 					s_run_rec = 0;
 					rc2417_run_recovered++;
+					rc2417_recover_step = 1;	// 0x512F: AT+RESET brought "RUN" back
 				}
-#endif
 				s_run_wait = 0;
 				rc2417_uart_deinit();
 				break;
 			}
 		}
 		if(s_run_wait && clock_time_exceed(s_run_t0, RUN_WAIT_MAX_MS * 1000)) {
-#if RADAR_STRESS_TEST
 			if(RUN_WATCH() && !s_run_rec) {	// no "RUN": try to restart tracking at once
 				rc2417_run_missing++;
 				s_run_rec = 1;
 				rc2417_uart_flush_rx();
-				if(rc2417_stress_mode == 10)
-					rc2417_uart_send_line("AT+RESET", RC2417_NO_VAL);
-				else
+#if RADAR_STRESS_TEST
+				if(rc2417_stress_mode == 11)
 					rc2417_uart_send_line("AT+ONTH=", zcl_occupAttr.radar_onth ? zcl_occupAttr.radar_onth : DEF_RADAR_ONTH);
+				else
+#endif
+					rc2417_uart_send_line("AT+RESET", RC2417_NO_VAL);
 				s_run_w = 0;
 				s_run_t0 = clock_time();	// wait for "RUN" again
 				return;
 			}
-			if(s_run_rec) {	// recovery did not bring "RUN" either: stop the test
+			if(s_run_rec) {	// the recovery did not bring "RUN" either: radar not measuring
 				s_run_rec = 0;
 				rc2417_fault = 1;
+				rc2417_recover_step = 255;
 			}
-#endif
 			s_run_wait = 0;	// no "RUN": stop listening (the radar tracks anyway or the next change retries)
 			rc2417_uart_deinit();
 		}
