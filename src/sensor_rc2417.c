@@ -108,7 +108,25 @@ static void rc2417_uart_flush_rx(void) {
 	s_ring_tail = s_ring_head;
 }
 
+#if RADAR_STRESS_TEST
+u8 rc2417_stress_mode = 5;
+/* Stress mode 9: the UART is switched on once and never off (PB1 stays a UART TX pin, the MCU stays
+ * awake): tests whether switching the pins between sequences upsets the radar */
+#define UART_KEEP()	(rc2417_stress_mode == 9)
+static u8 s_uart_on;
+u8 rc2417_uart_kept(void) {
+	return UART_KEEP() && s_uart_on;
+}
+#endif
+
 static void rc2417_uart_init(void) {
+#if RADAR_STRESS_TEST
+	if(UART_KEEP() && s_uart_on) {
+		rc2417_uart_flush_rx();
+		return;
+	}
+	s_uart_on = 1;
+#endif
 	reg_clk_en0 |= FLD_CLK0_UART_EN; // Enable UART peripheral clock
 	uart_gpio_set(UART_TX_PB1, UART_RX_PB7);
 	s_ring_head = s_ring_tail = 0;
@@ -116,6 +134,11 @@ static void rc2417_uart_init(void) {
 }
 
 static void rc2417_uart_deinit(void) {
+#if RADAR_STRESS_TEST
+	if(UART_KEEP())
+		return;
+	s_uart_on = 0;
+#endif
 	dma_chn_irq_enable(FLD_DMA_CHN_UART_RX | FLD_DMA_CHN_UART_TX, 0);
 	dma_chn_irq_status_clr(FLD_DMA_CHN_UART_RX | FLD_DMA_CHN_UART_TX);
 	uart_dma_enable(0, 0);
@@ -231,8 +254,7 @@ static u8 s_verify, s_ver_th, s_ver_mth, s_part;
 /* Stress test sequence (0x5132): 1 AT, 2 AT + AT+RESET, 3 AT + one setting (same value),
  * 4 AT + one setting (alternating value), 5 verification on/off (as v0145..v0151), 6 = 5 + AT+RESET,
  * 7 = 5 with slow timing (300 ms between commands, 500 ms after STOP), 8 = 1 with a wake-up
- * "\r\n" and 100 ms before the "AT" */
-u8 rc2417_stress_mode = 5;
+ * "\r\n" and 100 ms before the "AT", 9 = 1 with the UART kept on (no pin switching, MCU awake) */
 static u8 s_stress_alt;
 #define STOP_RETRY_MS	(rc2417_stress_mode == 7 ? 500 : 100)
 #else

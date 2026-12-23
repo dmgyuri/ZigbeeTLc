@@ -1123,7 +1123,7 @@ static s32 stress_timer_cb(void *arg) {
 	if(rc2417_cfg_running() || s_cal.state != CAL_IDLE)
 		return 0;	// previous sequence (or a calibration) still running
 	s_stress_on ^= 1;
-	rc2417_stress_mode = (zcl_occupAttr.verify_th >= 1 && zcl_occupAttr.verify_th <= 8) ? zcl_occupAttr.verify_th : 5;
+	rc2417_stress_mode = (zcl_occupAttr.verify_th >= 1 && zcl_occupAttr.verify_th <= 9) ? zcl_occupAttr.verify_th : 5;
 	rc2417_stress_seq(s_stress_on);
 	zcl_occupAttr.stress_cycles++;
 	if(zcl_occupAttr.stress_cycles % STRESS_REPORT_EVERY == 0)
