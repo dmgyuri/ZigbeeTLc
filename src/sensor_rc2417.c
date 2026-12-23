@@ -230,7 +230,8 @@ static u8 s_verify, s_ver_th, s_ver_mth, s_part;
 #if RADAR_STRESS_TEST
 /* Stress test sequence (0x5132): 1 AT, 2 AT + AT+RESET, 3 AT + one setting (same value),
  * 4 AT + one setting (alternating value), 5 verification on/off (as v0145..v0151), 6 = 5 + AT+RESET,
- * 7 = 5 with slow timing (300 ms between commands, 500 ms after STOP) */
+ * 7 = 5 with slow timing (300 ms between commands, 500 ms after STOP), 8 = 1 with a wake-up
+ * "\r\n" and 100 ms before the "AT" */
 u8 rc2417_stress_mode = 5;
 static u8 s_stress_alt;
 #define STOP_RETRY_MS	(rc2417_stress_mode == 7 ? 500 : 100)
@@ -286,7 +287,7 @@ static void cfg_build(void) {
 #if USE_BED_LOGIC
 	s_r1_idx = 0xff;
 #if RADAR_STRESS_TEST
-	if(s_part && !s_cal && rc2417_stress_mode != 5 && rc2417_stress_mode != 6 && rc2417_stress_mode != 7) {
+	if(s_part && !s_cal && rc2417_stress_mode != 5 && rc2417_stress_mode != 6 && rc2417_stress_mode != 7) {	// 1-4, 8
 		cfg_add("AT", RC2417_NO_VAL, 0);
 		switch(rc2417_stress_mode) {
 		case 2:
@@ -643,6 +644,13 @@ void rc2417_task(void) {
 		cfg_build();	// current settings (also those written while the radar was off)
 		rc2417_uart_init();
 #if USE_BED_LOGIC
+#if RADAR_STRESS_TEST
+		if(s_part && rc2417_stress_mode == 8) {	// wake-up bytes, 100 ms, then "AT"
+			rc2417_uart_send_line("", RC2417_NO_VAL);
+			cfg_wait(CFG_PAUSE, 100);
+			break;
+		}
+#endif
 		if(s_cal || s_part) {
 			cfg_wait(CFG_PAUSE, 50);	// calibration / verification: radar already running, no banner
 			break;

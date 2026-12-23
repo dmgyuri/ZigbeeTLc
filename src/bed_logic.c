@@ -96,7 +96,6 @@ static void occ_update(void) {
 
 static void bed_send_attr(u16 cluster, u16 attr);
 static void state_send(void);
-static void probe_arm(u32 ms);
 #if RADAR_STRESS_TEST
 static void stress_start(void);
 #endif
@@ -1085,31 +1084,8 @@ static void light_arm(void) {
 }
 #endif
 
-/*******************************************************************
- * Radar health check (user 2026-12-21): "AT" after a button press (v0150/v0151 also every 30 min),
- * any answer = alive; otherwise 0x512E = 1 (sent acknowledged) and a complete configuration.
- */
-#define PROBE_RETRY_MS		60000	// radar busy (configuration, check, verification): later
-static ev_timer_event_t *s_probe_timer;
-
-static s32 probe_timer_cb(void *arg) {
-	if(!zcl_occupAttr.radar_en) {
-		s_probe_timer = NULL;
-		return -1;
-	}
-	if(s_cal.state != CAL_IDLE || s_meas != MEAS_IDLE || !rc2417_probe())
-		return PROBE_RETRY_MS;
-	s_probe_timer = NULL;
-	return -1;	// v0152: only after a button press (no periodic check: each one costs ~1 s awake + radar)
-}
-
-static void probe_arm(u32 ms) {
-#if RADAR_STRESS_TEST
-	return;	// test build: no checks, no recovery (the hung state must stay measurable)
-#endif
-	timer_cancel(&s_probe_timer);
-	s_probe_timer = TL_ZB_TIMER_SCHEDULE(probe_timer_cb, NULL, ms);
-}
+/* Radar health: rc2417_fault comes from the configurations (boot, settings, calibration); v0150..v0152
+ * also sent "AT" checks, which could themselves break the radar's command interface (v0153: none). */
 
 #if RADAR_STRESS_TEST
 /*******************************************************************
@@ -1147,7 +1123,7 @@ static s32 stress_timer_cb(void *arg) {
 	if(rc2417_cfg_running() || s_cal.state != CAL_IDLE)
 		return 0;	// previous sequence (or a calibration) still running
 	s_stress_on ^= 1;
-	rc2417_stress_mode = (zcl_occupAttr.verify_th >= 1 && zcl_occupAttr.verify_th <= 7) ? zcl_occupAttr.verify_th : 5;
+	rc2417_stress_mode = (zcl_occupAttr.verify_th >= 1 && zcl_occupAttr.verify_th <= 8) ? zcl_occupAttr.verify_th : 5;
 	rc2417_stress_seq(s_stress_on);
 	zcl_occupAttr.stress_cycles++;
 	if(zcl_occupAttr.stress_cycles % STRESS_REPORT_EVERY == 0)
@@ -1172,7 +1148,12 @@ static const u16 cfg_frame3[] = { 0x511C, 0x511D, 0x511E, 0x511F, 0x5120, 0x5129
 	0x5130, 0x5131, 0x5132,
 #endif
 	0 };
+#if RADAR_STRESS_TEST
+static const u16 cfg_frame4[] = { 0x5133, 0 };	// last radar bytes (up to 34 bytes alone)
+static const u16 * const cfg_frames[] = { cfg_frame1, cfg_frame2, cfg_frame3, cfg_frame4 };
+#else
 static const u16 * const cfg_frames[] = { cfg_frame1, cfg_frame2, cfg_frame3 };
+#endif
 #define CFG_FRAMES	(sizeof(cfg_frames) / sizeof(cfg_frames[0]))
 #define CFG_FRAME_MAX	14
 static ev_timer_event_t *s_cfg_timer;
@@ -1221,6 +1202,9 @@ static s32 cfg_timer_cb(void *arg) {
 
 /* Send all settings 'ms' from now (a new call restarts the wait: several writes = one report) */
 void bed_cfg_report(u32 ms) {
+#if RADAR_STRESS_TEST
+	rc2417_rx_tail(zcl_occupAttr.stress_rx, sizeof(zcl_occupAttr.stress_rx) - 2);	// current last radar bytes
+#endif
 	timer_cancel(&s_cfg_timer);
 	s_cfg_frame = 0;
 	s_cfg_timer = TL_ZB_TIMER_SCHEDULE(cfg_timer_cb, NULL, ms);
@@ -1237,7 +1221,8 @@ void bed_button_report(void) {
 #endif
 	onoff_update(1);
 	bed_cfg_report(2000);	// settings too, after the presses (3 presses = calibration)
-	probe_arm(3000);	// radar health check too
+	/* v0153: no "AT" check after a button press: even a single runtime "AT" left a radar's command
+	 * interface dead (stress test mode 1, 2026-12-23); faults show at configurations only */
 	if(has_report(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, ZCL_ATTRID_OCCUPANCY, 0))
 		return;	// app_set_thb_report() sends it
 	bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, ZCL_ATTRID_OCCUPANCY);

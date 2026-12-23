@@ -91,8 +91,8 @@ Elem behelyezése után a LED az elemfeszültséget villogja: 3,2 V vagy több =
 | 0x512B | uint8 | jelenlét az ellenőrzés alatt = a radar kimenete az utolsó 30 másodpercenkénti mintából legalább ennyiben magas (1..30) | 5 |
 | 0x512C | uint8 | az AT+R1 parancs válasza a legutóbbi teljes konfigurációnál (csak olvasható): 0 nem ment ki, 1 OK, 2 nem jött OK | – |
 | 0x512D | uint8 | ellenőrzés fut (csak olvasható, változáskor elküldve): 0 nem, 1 igen | 0 |
-| 0x512E | uint8 | radar hiba (csak olvasható, változáskor nyugtázva elküldve): 0 = válaszol, 1 = nem válaszolt. Ellenőrzés gombnyomás után 3 mp-cel („AT”, OK/STOP/ERR kell 1 mp-en belül, a puszta RUN nem elég) és minden konfiguráláskor; v0150–v0151 30 percenként is. Hibánál helyreállítási kör (0x512F) | 0 |
-| 0x512F | uint8 | melyik helyreállító lépés után szólalt meg újra a néma radar (kísérleti; csak olvasható, változáskor elküldve): 0 = még nem volt, 1 = AT+RESET, 2 = BREAK (TX 1 mp-ig alacsony), 3 = teljes újrakonfigurálás, 255 = egyik sem | 0 |
+| 0x512E | uint8 | radar hiba (csak olvasható, változáskor nyugtázva elküldve): 0 = válaszol, 1 = egy konfigurálásnál (indulás, átírás, kalibrálás) nem válaszolt. v0153-tól nincs külön AT-ellenőrzés (v0150–v0152: 30 percenként / gombnyomásra; már egyetlen futás közbeni AT is elronthatja a radar parancsfogadását) | 0 |
+| 0x512F | uint8 | helyreállítási kör eredménye (v0151–v0152; v0153-tól nem indul) | 0 |
 | 0x5114 | bool | diagnosztika: 0x0000 bit1 = PIR, bit2 = radar OUT élőben (nem mentődik) | 0 |
 
 Tasmota példák (a `0x1234` helyére az eszköz címe vagy neve kerül):
@@ -108,8 +108,8 @@ ZbBind {"Device":"0x1234","Cluster":"0x0406"}
 ### Radar-terhelési teszt (külön tesztfirmware: ZG204ZM_BED_STRESS_*.bin, NEM normál használatra)
 
 Build: `make_bed_stress.sh`. 30 mp-enként elküld egy AT-sorozatot a radarnak; a sorozat a 0x5132-vel választható (uint8, mentve, a módváltás után vedd ki az elemet 1 percre):
-1 = csak „AT”; 2 = „AT” + AT+RESET; 3 = „AT” + AT+ONTH mindig ugyanazzal az értékkel; 4 = „AT” + AT+HOLD felváltva 10/11; 5 (alap) = az OFF_BED-ellenőrzés be/ki sorozata, mint a v0145–v0151-ben (AT, HOLD, MR1TH, R1TH, STIME, ONTH); 6 = 5 + AT+RESET a végén; 7 = 5 lassú időzítéssel (300 ms a parancsok között, 500 ms STOP után).
-Minden parancsnál OK-ra vár (max 600 ms, 3 próba; STOP/ERR után 6), a sorozat végén a RUN-ra (max 8 s). Ha a sorozat első „AT”-jére nem jön OK/STOP/ERR (néma vagy csak RUN-t ismétel), a teszt leáll, nem éleszt, a LED 10 mp-enként felvillan. 0x5130 = elküldött sorozatok, 0x5131 = hány mp-cel az indulás után akadt el, 0x5133 = a radartól kapott utolsó 32 karakter (| = sorvég). Az AT-ellenőrzés és a helyreállítás ki van kapcsolva.
+1 = csak „AT”; 2 = „AT” + AT+RESET; 3 = „AT” + AT+ONTH mindig ugyanazzal az értékkel; 4 = „AT” + AT+HOLD felváltva 10/11; 5 (alap) = az OFF_BED-ellenőrzés be/ki sorozata, mint a v0145–v0151-ben (AT, HOLD, MR1TH, R1TH, STIME, ONTH); 6 = 5 + AT+RESET a végén; 7 = 5 lassú időzítéssel (300 ms a parancsok között, 500 ms STOP után); 8 = 1, de az „AT” előtt egy ébresztő üres sor és 100 ms szünet.
+Minden parancsnál OK-ra vár (max 600 ms, 3 próba; STOP/ERR után 6), a sorozat végén a RUN-ra (max 8 s). Ha a sorozat első „AT”-jére nem jön OK/STOP/ERR (néma vagy csak RUN-t ismétel), a teszt leáll, nem éleszt, a LED 10 mp-enként felvillan. 0x5130 = elküldött sorozatok, 0x5131 = hány mp-cel az indulás után akadt el, 0x5133 = a radartól kapott utolsó 32 karakter (| = sorvég; fagyáskor és gombnyomás utáni riportban is). Az AT-ellenőrzés és a helyreállítás ki van kapcsolva.
 
 ### OFF_BED-ellenőrzés (v0145-től, v0152-től radarparancs nélkül)
 
