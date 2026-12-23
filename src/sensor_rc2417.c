@@ -249,6 +249,9 @@ static struct {
 } s_cfg;
 
 #if RADAR_PWR_FET
+u16 rc2417_off_ms = 1000;	// power-cycle off time (first try; x3, x10 for the next ones)
+#endif
+#if USE_BED_LOGIC
 static u32 s_bn_t0, s_bn_last;	// power-on, last byte of the start-up printout
 #define BN_MIN_MS	1500
 #define BN_MAX_MS	5000
@@ -537,7 +540,6 @@ static void cfg_begin(u8 restart) {
 }
 
 #if RADAR_PWR_FET
-u16 rc2417_off_ms = 1000;
 /* try of the last configuration, from 1 (with CFG_TRIES: the last one) */
 u8 rc2417_cfg_try(void) {
 	return s_cfg.tries + 1;
@@ -551,6 +553,22 @@ void rc2417_power_cycle(void) {
 	s_run_rec = 0;
 	s_part = 0;
 	cfg_begin(1);
+}
+#endif
+
+#define FET_AUTO	(RADAR_PWR_FET && !RADAR_STRESS_TEST)
+#if FET_AUTO
+/* Normal build with the FET: after a configuration (boot, setting write, calibration end) a deaf radar, or
+ * one that stays without "RUN" even after AT+RESET, is power-cycled (twice at most, then 0x512E = 1) */
+static u8 s_pc_auto;
+static u8 fet_auto_cycle(void) {
+	if(!rc2417_fault || s_cal || s_pc_auto >= 2)
+		return 0;
+	s_pc_auto++;
+	s_run_wait = 0;
+	rc2417_uart_deinit();
+	rc2417_power_cycle();
+	return 1;
 }
 #endif
 
@@ -671,6 +689,14 @@ void rc2417_task(void) {
 					rc2417_run_recovered++;
 					rc2417_recover_step = 1;	// 0x512F: AT+RESET brought "RUN" back
 				}
+#if FET_AUTO
+				if(fet_auto_cycle())	// "RUN", but the radar did not answer the configuration (deaf)
+					return;
+				if(!rc2417_fault && (s_pc_auto || s_cfg.tries))
+					rc2417_recover_step = 2;	// 0x512F: a power-cycle brought it back
+				if(!rc2417_fault)
+					s_pc_auto = 0;
+#endif
 				s_run_wait = 0;
 				rc2417_uart_deinit();
 				break;
@@ -696,6 +722,10 @@ void rc2417_task(void) {
 				rc2417_fault = 1;
 				rc2417_recover_step = 255;
 			}
+#if FET_AUTO
+			if(fet_auto_cycle())
+				return;
+#endif
 			s_run_wait = 0;	// no "RUN": stop listening (the radar tracks anyway or the next change retries)
 			rc2417_uart_deinit();
 		}
@@ -708,7 +738,7 @@ void rc2417_task(void) {
 		while((c = rc2417_uart_getc()) >= 0) {
 			s_cfg.w = (s_cfg.w << 8) | (u8)c;
 			if(s_cfg.state == CFG_BANNER) {
-#if RADAR_PWR_FET
+#if USE_BED_LOGIC
 				s_bn_last = clock_time();	// wait for the whole start-up printout (see CFG_BANNER below)
 				continue;
 #endif
@@ -765,7 +795,7 @@ void rc2417_task(void) {
 			break;
 		}
 #endif
-#if RADAR_PWR_FET
+#if USE_BED_LOGIC
 		s_bn_t0 = s_bn_last = clock_time();
 		cfg_wait(CFG_BANNER, 20);
 		break;
@@ -773,7 +803,7 @@ void rc2417_task(void) {
 		cfg_wait(CFG_BANNER, 1000);
 		break;
 	case CFG_BANNER:	// no banner within 1 s: go on after the usual 500 ms
-#if RADAR_PWR_FET
+#if USE_BED_LOGIC
 		/* FET test: the first command only after the start-up printout has ended (line quiet 300 ms, at
 		 * least 1.5 s after power-on, at most 5 s): an "AT" during the printout went unanswered (2026-12-23) */
 		if(!clock_time_exceed(s_bn_t0, BN_MAX_MS * 1000)
