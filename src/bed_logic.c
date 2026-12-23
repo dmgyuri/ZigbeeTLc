@@ -1136,8 +1136,10 @@ static s32 stress_timer_cb(void *arg) {
 		return -1;	// hung: stopped
 	if(rc2417_fault) {
 		zcl_occupAttr.stress_fail_s = s_stress_ticks * (STRESS_PERIOD_MS / 1000);
+		rc2417_rx_tail(zcl_occupAttr.stress_rx, sizeof(zcl_occupAttr.stress_rx) - 2);
 		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5130);
 		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5131);
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5133);
 		TL_ZB_TIMER_SCHEDULE(stress_led_cb, NULL, 10000);
 		s_stress_timer = NULL;
 		return -1;
@@ -1145,7 +1147,8 @@ static s32 stress_timer_cb(void *arg) {
 	if(rc2417_cfg_running() || s_cal.state != CAL_IDLE)
 		return 0;	// previous sequence (or a calibration) still running
 	s_stress_on ^= 1;
-	rc2417_verify_set(s_stress_on, 9, 11);
+	rc2417_stress_mode = (zcl_occupAttr.verify_th >= 1 && zcl_occupAttr.verify_th <= 7) ? zcl_occupAttr.verify_th : 5;
+	rc2417_stress_seq(s_stress_on);
 	zcl_occupAttr.stress_cycles++;
 	if(zcl_occupAttr.stress_cycles % STRESS_REPORT_EVERY == 0)
 		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5130);
@@ -1166,7 +1169,7 @@ static const u16 cfg_frame1[] = { 0x5101, 0x5102, 0x5107, 0x5108, 0x5116, 0x5117
 static const u16 cfg_frame2[] = { ZCL_ATTRID_PIR_OCCU2UNOCCU_DELAY, 0x5110, 0x5111, 0x5112, 0x5113, 0x5114, 0x5115, 0x5127, 0x5128, 0 };
 static const u16 cfg_frame3[] = { 0x511C, 0x511D, 0x511E, 0x511F, 0x5120, 0x5129, 0x512A, 0x512B, 0x512C, 0x512D,
 #if RADAR_STRESS_TEST
-	0x5130, 0x5131,
+	0x5130, 0x5131, 0x5132,
 #endif
 	0 };
 static const u16 * const cfg_frames[] = { cfg_frame1, cfg_frame2, cfg_frame3 };

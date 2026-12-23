@@ -65,11 +65,42 @@ static void rc2417_uart_rx_cb(void) {	// IRQ
 }
 
 /* Next received byte, or -1 if none. */
+#if RADAR_STRESS_TEST
+/* Last bytes received from the radar (stress test: shows after what it hung), CR/LF as '|' */
+#define RX_TAIL_LEN	32
+static u8 s_rx_tail[RX_TAIL_LEN];
+static u8 s_rx_tail_pos;
+static void rx_tail_add(u8 c) {
+	if(c == '\r')
+		return;
+	if(c == '\n')
+		c = '|';
+	else if(c < ' ' || c > '~')
+		c = '?';
+	s_rx_tail[s_rx_tail_pos] = c;
+	s_rx_tail_pos = (s_rx_tail_pos + 1) % RX_TAIL_LEN;
+}
+
+/* ZCL char string (len + text, oldest first) of the last received bytes */
+void rc2417_rx_tail(u8 *zstr, u8 max) {
+	u8 n = 0;
+	for(u8 i = 0; i < RX_TAIL_LEN && n < max; i++) {
+		u8 c = s_rx_tail[(s_rx_tail_pos + i) % RX_TAIL_LEN];
+		if(c)
+			zstr[1 + n++] = c;
+	}
+	zstr[0] = n;
+}
+#endif
+
 static int rc2417_uart_getc(void) {
 	if(s_ring_tail == s_ring_head)
 		return -1;
 	u8 c = s_ring[s_ring_tail];
 	s_ring_tail = (s_ring_tail + 1) & (RC2417_RING_LEN - 1);
+#if RADAR_STRESS_TEST
+	rx_tail_add(c);
+#endif
 	return c;
 }
 
@@ -196,6 +227,16 @@ static u32 s_run_t0;	// start of the wait for "RUN" (gives up after RUN_WAIT_MAX
 /* OFF_BED verification (bed_logic.c): more sensitive zone 1 thresholds, fast scan, short hold.
  * Applies to every configuration while set; a change sends only these values (s_part). */
 static u8 s_verify, s_ver_th, s_ver_mth, s_part;
+#if RADAR_STRESS_TEST
+/* Stress test sequence (0x5132): 1 AT, 2 AT + AT+RESET, 3 AT + one setting (same value),
+ * 4 AT + one setting (alternating value), 5 verification on/off (as v0145..v0151), 6 = 5 + AT+RESET,
+ * 7 = 5 with slow timing (300 ms between commands, 500 ms after STOP) */
+u8 rc2417_stress_mode = 5;
+static u8 s_stress_alt;
+#define STOP_RETRY_MS	(rc2417_stress_mode == 7 ? 500 : 100)
+#else
+#define STOP_RETRY_MS	100
+#endif
 #define VERIFY_STIME	200		// ms: empty-room scan period while verifying (stock value)
 #define VERIFY_HOLD		1		// OUT follows the detections (a single blip = a short pulse)
 /* AT+R1 reply of the last full configuration: 0 not sent, 1 OK, 2 no OK (ERR / no reply) */
@@ -244,6 +285,25 @@ static void cfg_build(void) {
 	s_cfg.n = 0;
 #if USE_BED_LOGIC
 	s_r1_idx = 0xff;
+#if RADAR_STRESS_TEST
+	if(s_part && !s_cal && rc2417_stress_mode != 5 && rc2417_stress_mode != 6 && rc2417_stress_mode != 7) {
+		cfg_add("AT", RC2417_NO_VAL, 0);
+		switch(rc2417_stress_mode) {
+		case 2:
+			cfg_add("AT+RESET", RC2417_NO_VAL, 500);
+			break;
+		case 3:
+			cfg_add("AT+ONTH=", zcl_occupAttr.radar_onth ? zcl_occupAttr.radar_onth : DEF_RADAR_ONTH, 0);
+			break;
+		case 4:
+			cfg_add("AT+HOLD=", eff_hold() + s_stress_alt, 0);	// 10 / 11
+			break;
+		default:	// 1: "AT" only
+			break;
+		}
+		return;
+	}
+#endif
 	if(s_part && !s_cal) {	// verification on/off: only what it changes, ends with ONTH (then RUN)
 		cfg_add("AT", RC2417_NO_VAL, 0);
 		cfg_add("AT+HOLD=", eff_hold(), 0);
@@ -251,6 +311,10 @@ static void cfg_build(void) {
 		cfg_add("AT+R1TH=", eff_th(), 0);
 		cfg_add("AT+STIME=", eff_stime(), 0);
 		cfg_add("AT+ONTH=", zcl_occupAttr.radar_onth ? zcl_occupAttr.radar_onth : DEF_RADAR_ONTH, 0);
+#if RADAR_STRESS_TEST
+		if(rc2417_stress_mode == 6)
+			cfg_add("AT+RESET", RC2417_NO_VAL, 500);
+#endif
 		return;
 	}
 	if(s_cal && !s_cal_full) {
@@ -356,6 +420,12 @@ static void cfg_next(u8 ok) {
 	s_cfg.idx++;
 	s_cfg.attempt = 0;
 	s_cfg.got = 0;
+#if RADAR_STRESS_TEST
+	if(rc2417_stress_mode == 7) {	// slow: 300 ms between commands
+		cfg_wait(CFG_PAUSE, 300 + c->post_ms);
+		return;
+	}
+#endif
 	cfg_wait(CFG_PAUSE, (ok ? 100 : 0) + c->post_ms);
 }
 
@@ -546,7 +616,7 @@ void rc2417_task(void) {
 				// "STOP" (radar enters configuration mode): try again after 100 ms (sent at once, the
 				// repeated command was sometimes garbled: "AT+ERR")
 				s_cfg.t0 = clock_time();
-				s_cfg.wait_ms = 100;
+				s_cfg.wait_ms = STOP_RETRY_MS;
 #else
 				s_cfg.wait_ms = 0;	// answer "STOP" = try again now
 #endif
@@ -643,6 +713,26 @@ void rc2417_cal_set(u8 th, u8 mth) {
 	s_cal_mth = mth;
 	cfg_begin(0);
 }
+
+#if RADAR_STRESS_TEST
+/* Stress test: one sequence of the selected mode; alt alternates 0/1 */
+void rc2417_stress_seq(u8 alt) {
+	s_stress_alt = alt;
+	if(rc2417_stress_mode >= 5 && rc2417_stress_mode <= 7) {
+		s_verify = alt;	// verification values on/off
+		s_ver_th = 9;
+		s_ver_mth = 11;
+	}
+	if(s_cal || !s_rc2417_powered || s_cfg.state != CFG_IDLE)
+		return;
+	if(s_run_wait) {
+		s_run_wait = 0;
+		rc2417_uart_deinit();
+	}
+	s_part = 1;
+	cfg_begin(0);
+}
+#endif
 
 /* OFF_BED verification on (th/mth: zone 1 thresholds) or off: only the changed values are sent */
 void rc2417_verify_set(u8 on, u8 th, u8 mth) {

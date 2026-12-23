@@ -107,7 +107,9 @@ ZbBind {"Device":"0x1234","Cluster":"0x0406"}
 
 ### Radar-terhelési teszt (külön tesztfirmware: ZG204ZM_BED_STRESS_*.bin, NEM normál használatra)
 
-Build: `make_bed_stress.sh`. 30 mp-enként felváltva be- és kikapcsolja az OFF_BED-ellenőrzés radarbeállításait (ugyanaz a rövid AT-sorozat, mint a normál firmware-ben: AT, HOLD, MR1TH, R1TH, STIME, ONTH, majd RUN-ra vár). Ha a radar nem válaszol OK-val (néma, vagy csak RUN-t ismétel), a teszt leáll, nem próbálja feléleszteni, és a LED 10 mp-enként röviden felvillan. 0x5130 = elküldött sorozatok (óránként és gombnyomásra elküldve), 0x5131 = hány mp-cel az indulás után némult el (0 = még nem). Az ágylogika fut, az AT-ellenőrzés és a helyreállítás ki van kapcsolva, az 5129 alapból 0.
+Build: `make_bed_stress.sh`. 30 mp-enként elküld egy AT-sorozatot a radarnak; a sorozat a 0x5132-vel választható (uint8, mentve, a módváltás után vedd ki az elemet 1 percre):
+1 = csak „AT”; 2 = „AT” + AT+RESET; 3 = „AT” + AT+ONTH mindig ugyanazzal az értékkel; 4 = „AT” + AT+HOLD felváltva 10/11; 5 (alap) = az OFF_BED-ellenőrzés be/ki sorozata, mint a v0145–v0151-ben (AT, HOLD, MR1TH, R1TH, STIME, ONTH); 6 = 5 + AT+RESET a végén; 7 = 5 lassú időzítéssel (300 ms a parancsok között, 500 ms STOP után).
+Minden parancsnál OK-ra vár (max 600 ms, 3 próba; STOP/ERR után 6), a sorozat végén a RUN-ra (max 8 s). Ha a sorozat első „AT”-jére nem jön OK/STOP/ERR (néma vagy csak RUN-t ismétel), a teszt leáll, nem éleszt, a LED 10 mp-enként felvillan. 0x5130 = elküldött sorozatok, 0x5131 = hány mp-cel az indulás után akadt el, 0x5133 = a radartól kapott utolsó 32 karakter (| = sorvég). Az AT-ellenőrzés és a helyreállítás ki van kapcsolva.
 
 ### OFF_BED-ellenőrzés (v0145-től, v0152-től radarparancs nélkül)
 

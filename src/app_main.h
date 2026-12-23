@@ -233,6 +233,7 @@ typedef struct {
 #if RADAR_STRESS_TEST
 	u32 stress_cycles;	// test build: verification sequences sent to the radar
 	u32 stress_fail_s;	// test build: s after boot when the radar stopped answering, 0 = not yet
+	u8 stress_rx[34];	// test build: last bytes from the radar at the hang (ZCL char string)
 #endif
 	u8 cal_log[64];		// calibration trace, ZCL char string (len + "th:%high" per step, '|' = occupied phase)
 	u8 cal_progress;	// calibration progress, sent at each change (not saved): 1 empty phase,
