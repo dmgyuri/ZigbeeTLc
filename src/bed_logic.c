@@ -1100,6 +1100,9 @@ static void light_arm(void) {
 static ev_timer_event_t *s_stress_timer;
 static u32 s_stress_ticks;
 static u8 s_stress_on;
+#if RADAR_PWR_FET
+static u8 s_pc_pending;	// mode 12: power-cycle running
+#endif
 
 static s32 stress_led_cb(void *arg) {
 	light_blink_start(1, 30, 30);	// short flash: radar hung
@@ -1112,6 +1115,29 @@ static s32 stress_timer_cb(void *arg) {
 	zcl_occupAttr.run_recovered = rc2417_run_recovered;
 	if(zcl_occupAttr.stress_fail_s)
 		return -1;	// hung: stopped
+#if RADAR_PWR_FET
+	/* mode 12: a fault (deaf radar, or no "RUN" even after AT+RESET) -> power-cycle through the FET and go on */
+	if(s_pc_pending) {
+		if(rc2417_cfg_running())
+			return 0;
+		s_pc_pending = 0;
+		if(!rc2417_fault) {
+			zcl_occupAttr.pc_recovered++;
+			bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5137);
+			bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5138);
+			return 0;
+		}
+		// power-cycles did not help: stop below
+	} else if(rc2417_fault && rc2417_stress_mode == 12) {
+		if(rc2417_cfg_running())
+			return 0;	// still waiting for "RUN" / AT+RESET
+		zcl_occupAttr.pc_faults++;
+		rc2417_rx_tail(zcl_occupAttr.stress_rx, sizeof(zcl_occupAttr.stress_rx) - 2);	// what it hung after
+		s_pc_pending = 1;
+		rc2417_power_cycle();
+		return 0;
+	}
+#endif
 	if(rc2417_fault) {
 		zcl_occupAttr.stress_fail_s = s_stress_ticks * (STRESS_PERIOD_MS / 1000);
 		rc2417_rx_tail(zcl_occupAttr.stress_rx, sizeof(zcl_occupAttr.stress_rx) - 2);
@@ -1120,6 +1146,10 @@ static s32 stress_timer_cb(void *arg) {
 		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5133);
 		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5134);
 		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5135);
+#if RADAR_PWR_FET
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5137);
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5138);
+#endif
 		TL_ZB_TIMER_SCHEDULE(stress_led_cb, NULL, 10000);
 		s_stress_timer = NULL;
 		return -1;
@@ -1127,7 +1157,7 @@ static s32 stress_timer_cb(void *arg) {
 	if(rc2417_cfg_running() || s_cal.state != CAL_IDLE)
 		return 0;	// previous sequence (or a calibration) still running
 	s_stress_on ^= 1;
-	rc2417_stress_mode = (zcl_occupAttr.verify_th >= 1 && zcl_occupAttr.verify_th <= 11) ? zcl_occupAttr.verify_th : 5;
+	rc2417_stress_mode = (zcl_occupAttr.verify_th >= 1 && zcl_occupAttr.verify_th <= 12) ? zcl_occupAttr.verify_th : 5;
 	rc2417_stress_seq(s_stress_on);
 	zcl_occupAttr.stress_cycles++;
 	if(zcl_occupAttr.stress_cycles % STRESS_REPORT_EVERY == 0)
@@ -1150,10 +1180,17 @@ static const u16 cfg_frame2[] = { ZCL_ATTRID_PIR_OCCU2UNOCCU_DELAY, 0x5110, 0x51
 static const u16 cfg_frame3[] = { 0x511C, 0x511D, 0x511E, 0x511F, 0x5120, 0x5129, 0x512A, 0x512B, 0x512C, 0x512D,
 #if RADAR_STRESS_TEST
 	0x5130, 0x5131, 0x5132,
+#if RADAR_PWR_FET
+	0x5136,
+#endif
 #endif
 	0 };
 #if RADAR_STRESS_TEST
-static const u16 cfg_frame4[] = { 0x5133, 0x5134, 0x5135, 0 };	// last radar bytes (up to 34 bytes alone)
+static const u16 cfg_frame4[] = { 0x5133, 0x5134, 0x5135,
+#if RADAR_PWR_FET
+	0x5137, 0x5138,
+#endif
+	0 };	// last radar bytes (up to 34 bytes alone)
 static const u16 * const cfg_frames[] = { cfg_frame1, cfg_frame2, cfg_frame3, cfg_frame4 };
 #else
 static const u16 * const cfg_frames[] = { cfg_frame1, cfg_frame2, cfg_frame3 };

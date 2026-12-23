@@ -6,8 +6,8 @@
 #ifndef _SENSOR_RC2417_H_
 #define _SENSOR_RC2417_H_
 
-#ifndef RC2417_PWR_PIN
-#define RC2417_ALWAYS_ON	1	// no power switch on the board: radar always powered
+#if !defined(RC2417_PWR_PIN) || RADAR_PWR_FET
+#define RC2417_ALWAYS_ON	1	// no power switch on the board (or the test FET only for restarts): radar always powered
 #else
 #define RC2417_ALWAYS_ON	0
 #endif
@@ -32,7 +32,9 @@ extern u8 rc2417_recover_step;	// recovery step that brought it back: 1 AT+RESET
 #if RADAR_STRESS_TEST
 extern u8 rc2417_stress_mode;	// 1..11, see sensor_rc2417.c
 u8 rc2417_uart_kept(void);	// mode 9: UART on, stay awake
-extern u16 rc2417_run_missing, rc2417_run_recovered;	// modes 10/11: "RUN" missing / restored by the recovery
+extern u16 rc2417_run_missing, rc2417_run_recovered;
+extern u16 rc2417_off_ms;	// power-cycle off time (test FET)
+void rc2417_power_cycle(void);	// power off rc2417_off_ms, then full configuration (up to 3 times while silent)	// modes 10/11: "RUN" missing / restored by the recovery
 void rc2417_stress_seq(u8 alt);
 void rc2417_rx_tail(u8 *zstr, u8 max);	// last received bytes as ZCL string
 #endif

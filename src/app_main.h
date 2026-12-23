@@ -236,6 +236,10 @@ typedef struct {
 	u8 stress_rx[34];	// test build: last bytes from the radar at the hang (ZCL char string)
 	u16 run_missing;	// test build modes 10/11: sequences without "RUN" within 8 s
 	u16 run_recovered;	// test build modes 10/11: of these, brought back to "RUN" by the recovery command
+#if RADAR_PWR_FET
+	u16 pc_faults;		// test build mode 12: radar faults (deaf, or no "RUN" even after AT+RESET)
+	u16 pc_recovered;	// test build mode 12: of these, fixed by a power-cycle through the FET
+#endif
 #endif
 	u8 cal_log[64];		// calibration trace, ZCL char string (len + "th:%high" per step, '|' = occupied phase)
 	u8 cal_progress;	// calibration progress, sent at each change (not saved): 1 empty phase,

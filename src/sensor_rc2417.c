@@ -25,12 +25,25 @@ static void rc2417_power_on_hw(void) {
 	gpio_set_output_en(RC2417_PWR_PIN, 1);
 	gpio_set_input_en(RC2417_PWR_PIN, 0);
 	gpio_write(RC2417_PWR_PIN, 0); // Active LOW: 0 = Radar ON
+#if RADAR_PWR_FET
+	gpio_setup_up_down_resistor(RC2417_UART_TX_PIN, PM_PIN_PULLUP_10K);	// UART lines idle high again
+	gpio_setup_up_down_resistor(RC2417_UART_RX_PIN, PM_PIN_PULLUP_10K);
+#endif
 	gpio_setup_up_down_resistor(RC2417_PWR_PIN, PM_PIN_PULLDOWN_100K); // Maintain LOW across deep retention sleep
 	s_rc2417_powered = 1;
 	// the 150 ms for power stabilization & radar MCU boot are a state of the configuration below (non-blocking)
 }
 
 static void rc2417_power_off_hw(void) {
+#if RADAR_PWR_FET
+	/* no pull-ups on the radar's UART lines while it is off: they would feed it through its I/O pins */
+	gpio_set_func(RC2417_UART_TX_PIN, AS_GPIO);
+	gpio_set_output_en(RC2417_UART_TX_PIN, 0);
+	gpio_setup_up_down_resistor(RC2417_UART_TX_PIN, PM_PIN_UP_DOWN_FLOAT);
+	gpio_set_func(RC2417_UART_RX_PIN, AS_GPIO);
+	gpio_set_output_en(RC2417_UART_RX_PIN, 0);
+	gpio_setup_up_down_resistor(RC2417_UART_RX_PIN, PM_PIN_UP_DOWN_FLOAT);
+#endif
 	gpio_set_func(RC2417_PWR_PIN, AS_GPIO);
 	gpio_set_output_en(RC2417_PWR_PIN, 1);
 	gpio_set_input_en(RC2417_PWR_PIN, 0);
@@ -116,7 +129,7 @@ u8 rc2417_stress_mode = 5;
 static u8 s_uart_on;
 /* Modes 10 / 11: AT only (as 1), and when "RUN" does not come within 8 s: AT+RESET (10) or AT+ONTH (11) at
  * once, then 8 s more for "RUN"; still none = fault (test stops) */
-#define RUN_WATCH()	(rc2417_stress_mode == 10 || rc2417_stress_mode == 11)
+#define RUN_WATCH()	(rc2417_stress_mode >= 10 && rc2417_stress_mode <= 12)
 u8 rc2417_uart_kept(void) {
 	return UART_KEEP() && s_uart_on;
 }
@@ -501,7 +514,11 @@ static void cfg_start(u8 restart) {
 	if(restart) {
 		rc2417_uart_deinit();
 		rc2417_power_off_hw();
+#if RADAR_PWR_FET
+		cfg_wait(CFG_OFF_WAIT, rc2417_off_ms);
+#else
 		cfg_wait(CFG_OFF_WAIT, 300);
+#endif
 	} else {
 		cfg_wait(CFG_POWER_WAIT, 150);
 	}
@@ -511,6 +528,20 @@ static void cfg_begin(u8 restart) {
 	s_cfg.tries = 0;
 	cfg_start(restart);
 }
+
+#if RADAR_PWR_FET
+u16 rc2417_off_ms = 1000;
+/* Stress test with the FET: power off for rc2417_off_ms, then a full configuration (again while silent,
+ * CFG_TRIES in all); rc2417_fault shows the result */
+void rc2417_power_cycle(void) {
+	if(s_cal || s_cfg.state != CFG_IDLE)
+		return;
+	s_run_wait = 0;
+	s_run_rec = 0;
+	s_part = 0;
+	cfg_begin(1);
+}
+#endif
 
 #if USE_BED_LOGIC
 static void rec_set(u8 state) {

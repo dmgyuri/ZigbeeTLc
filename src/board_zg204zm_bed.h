@@ -115,6 +115,17 @@
 #define DEF_RC2417_ENABLE			1
 
 // RC2412 mmWave Radar (no power switch: RC2417_PWR_PIN not defined = always powered)
+#if RADAR_PWR_FET
+/* Test (stress build, user's mod 2026-12-23): P-FET in the radar's supply, gate on pin 22 = PC2, active LOW
+ * (0 = radar on). gpio_init() runs at every wake-up, so the defaults here are the ON state; the internal
+ * 100k pull-down holds the gate low while the MCU sleeps (needs an external gate pull-up >= 1 MOhm). */
+#define RC2417_PWR_PIN		GPIO_PC2
+#define PC2_FUNC			AS_GPIO
+#define PC2_OUTPUT_ENABLE	1
+#define PC2_INPUT_ENABLE	0
+#define PC2_DATA_OUT		0
+#define PULL_WAKEUP_SRC_PC2	PM_PIN_PULLDOWN_100K
+#endif
 #define USE_SENSOR_RC2417	1
 
 // Radar Digital OUT: PA0 (1 = Presence detected, 0 = Clear)
