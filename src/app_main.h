@@ -229,6 +229,10 @@ typedef struct {
 	u8 radar_r1_ack;	// AT+R1 reply (read only, not saved): 0 not sent, 1 OK, 2 no OK
 	u8 verify_state;	// verification running (read only, sent on change): 0 no, 1 yes
 	u8 radar_fault;		// radar did not answer (read only, sent on change): 0 ok, 1 fault
+#if RADAR_PWR_FET && !RADAR_STRESS_TEST
+	u16 radar_pc_count;	// FET build: radar power-cycles for a fault (after a configuration or the listen check)
+	u16 radar_daily;	// FET build: preventive restarts (24 h without a normal bed cycle)
+#endif
 	u8 radar_recover;	// recovery step that brought it back: 0 -, 1 AT+RESET, 2 BREAK, 3 configuration, 255 none
 #if RADAR_STRESS_TEST
 	u32 stress_cycles;	// test build: verification sequences sent to the radar

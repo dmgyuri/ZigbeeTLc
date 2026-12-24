@@ -561,12 +561,40 @@ void rc2417_power_cycle(void) {
 /* Normal build with the FET: after a configuration (boot, setting write, calibration end) a deaf radar, or
  * one that stays without "RUN" even after AT+RESET, is power-cycled (twice at most, then 0x512E = 1) */
 static u8 s_pc_auto;
+u16 rc2417_pc_count;	// power-cycles for a fault (0x513A)
 static u8 fet_auto_cycle(void) {
 	if(!rc2417_fault || s_cal || s_pc_auto >= 2)
 		return 0;
 	s_pc_auto++;
+	rc2417_pc_count++;
 	s_run_wait = 0;
 	rc2417_uart_deinit();
+	rc2417_power_cycle();
+	return 1;
+}
+
+/* Passive check while the radar measures: the UART only listens for LISTEN_MS, nothing is sent. A measuring
+ * radar writes nothing (TAGOUT=0); a hung one was seen repeating "RUN" every ~5 s (2026-12-21). */
+#define LISTEN_MS		6000
+#define LISTEN_BYTES	3
+static u8 s_listen, s_listen_n;
+static u32 s_listen_t0;
+u8 rc2417_listen_start(void) {
+	if(s_cal || s_cfg.state != CFG_IDLE || s_run_wait || s_listen || !s_rc2417_powered)
+		return 0;
+	rc2417_uart_init();
+	rc2417_uart_flush_rx();
+	s_listen = 1;
+	s_listen_n = 0;
+	s_listen_t0 = clock_time();
+	return 1;
+}
+
+/* Preventive restart (no normal bed cycle for 24 h): power-cycle and full configuration */
+u8 rc2417_fet_restart(void) {
+	if(s_cal || s_cfg.state != CFG_IDLE || s_run_wait || s_listen)
+		return 0;
+	s_pc_auto = 0;
 	rc2417_power_cycle();
 	return 1;
 }
@@ -679,6 +707,22 @@ void rc2417_task(void) {
 		}
 		return;
 	}
+#if FET_AUTO
+	if(s_listen) {
+		while(rc2417_uart_getc() >= 0)
+			s_listen_n++;
+		if(s_listen_n >= LISTEN_BYTES) {	// the radar writes on its own: hung
+			s_listen = 0;
+			rc2417_fault = 1;
+			s_pc_auto = 0;
+			fet_auto_cycle();
+		} else if(clock_time_exceed(s_listen_t0, LISTEN_MS * 1000)) {
+			s_listen = 0;
+			rc2417_uart_deinit();
+		}
+		return;
+	}
+#endif
 	if(s_run_wait && s_cfg.state == CFG_IDLE) {
 		int c;
 		while((c = rc2417_uart_getc()) >= 0) {
@@ -838,6 +882,10 @@ u8 rc2417_busy(void) {
 #if USE_BED_LOGIC
 	if(s_cal || s_run_wait || s_probe || s_rec)
 		return 1;	// calibration, or waiting for "RUN": stay awake (UART by DMA)
+#if FET_AUTO
+	if(s_listen)
+		return 1;	// passive listening (UART by DMA)
+#endif
 #endif
 	return s_cfg.state != CFG_IDLE;
 }

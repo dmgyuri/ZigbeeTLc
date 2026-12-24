@@ -39,6 +39,11 @@ u8 rc2417_cfg_try(void);	// try (1..3) of the last configuration	// power off rc
 void rc2417_stress_seq(u8 alt);
 void rc2417_rx_tail(u8 *zstr, u8 max);	// last received bytes as ZCL string
 #endif
+#if RADAR_PWR_FET && !RADAR_STRESS_TEST
+extern u16 rc2417_pc_count;		// power-cycles for a fault
+u8 rc2417_listen_start(void);	// passive 6 s listen while measuring (a hung radar writes "RUN"); 0 = busy
+u8 rc2417_fet_restart(void);	// preventive power-cycle + configuration; 0 = busy
+#endif
 u8 rc2417_probe(void);			// "AT" health check, 0 = radar busy (try later)
 #endif
 

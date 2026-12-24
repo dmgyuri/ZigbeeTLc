@@ -208,10 +208,41 @@ void bed_aps_cnf(u16 cluster, u8 status) {
 	s_state_retry_timer = TL_ZB_TIMER_SCHEDULE(state_retry_cb, NULL, STATE_RETRY_MS);
 }
 
+#if RADAR_PWR_FET && !RADAR_STRESS_TEST
+/* FET build: every 10 min a tick; every 30 min the radar's serial line is listened to for 6 s (nothing
+ * sent); after 24 h without a normal bed cycle (IN_BED for >= 1 h, then OFF_BED) the radar is restarted
+ * by a power-cycle. A working radar in normal use sees such a cycle every day: no restart, no battery. */
+#define FET_TICK_MS			(10 * 60 * 1000)
+#define FET_LISTEN_TICKS	3		// 30 min
+#define FET_INBED_TICKS		6		// 1 h
+#define FET_DAILY_TICKS		144		// 24 h
+static u16 s_fet_now, s_fet_in_start, s_fet_nocycle;
+static s32 fet_timer_cb(void *arg) {
+	s_fet_now++;
+	if(s_fet_now % FET_LISTEN_TICKS == 0)
+		rc2417_listen_start();
+	if(++s_fet_nocycle >= FET_DAILY_TICKS && rc2417_fet_restart()) {	// (refused during a calibration)
+		s_fet_nocycle = 0;
+		zcl_occupAttr.radar_daily++;
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x513B);
+	}
+	return 0;
+}
+static void fet_start(void) {
+	TL_ZB_TIMER_SCHEDULE(fet_timer_cb, NULL, FET_TICK_MS);
+}
+#endif
+
 static void bed_set_state(u8 in_bed) {
 	if(s_in_bed == in_bed)
 		return;	// no change: no radio traffic
 	s_in_bed = in_bed;
+#if RADAR_PWR_FET && !RADAR_STRESS_TEST
+	if(in_bed)
+		s_fet_in_start = s_fet_now;
+	else if((u16)(s_fet_now - s_fet_in_start) >= FET_INBED_TICKS)
+		s_fet_nocycle = 0;	// normal bed cycle: the radar works
+#endif
 	timer_cancel(&s_leave_timer);
 	timer_cancel(&s_rejoin_timer);
 	/* OFF_BED from a sleeper the radar lost for a while: when it sees him again soon, IN_BED comes
@@ -877,6 +908,8 @@ void task_pir(void) {
 #endif
 #if RADAR_STRESS_TEST
 		stress_start();
+#elif RADAR_PWR_FET
+		fet_start();
 #endif
 	}
 	zcl_occupAttr.radar_r1_ack = rc2417_r1_ack;
@@ -884,6 +917,12 @@ void task_pir(void) {
 		zcl_occupAttr.radar_fault = rc2417_fault;
 		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x512E);	// acknowledged
 	}
+#if RADAR_PWR_FET && !RADAR_STRESS_TEST
+	if(zcl_occupAttr.radar_pc_count != rc2417_pc_count) {
+		zcl_occupAttr.radar_pc_count = rc2417_pc_count;
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x513A);
+	}
+#endif
 	if(zcl_occupAttr.radar_recover != rc2417_recover_step) {
 		zcl_occupAttr.radar_recover = rc2417_recover_step;
 		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x512F);	// acknowledged
@@ -1187,6 +1226,8 @@ static const u16 cfg_frame3[] = { 0x511C, 0x511D, 0x511E, 0x511F, 0x5120, 0x5129
 #if RADAR_PWR_FET
 	0x5136,
 #endif
+#elif RADAR_PWR_FET
+	0x513A, 0x513B,
 #endif
 	0 };
 #if RADAR_STRESS_TEST
