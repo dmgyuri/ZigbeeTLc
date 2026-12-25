@@ -677,6 +677,7 @@ const zclAttrInfo_t occupancy_attrTbl[] = {
 	{ ZCL_ATTRID_VERIFY_STATE,         ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.verify_state},
 	{ ZCL_ATTRID_RADAR_FAULT,          ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.radar_fault},
 	{ ZCL_ATTRID_RADAR_RECOVER,        ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.radar_recover},
+	{ 0x513C,                          ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.state_resends},
 #if RADAR_PWR_FET && !RADAR_STRESS_TEST
 	{ 0x513A,                          ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.radar_pc_count},
 	{ 0x513B,                          ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.radar_daily},

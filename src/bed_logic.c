@@ -143,16 +143,25 @@ static s32 rejoin_timer_cb(void *arg) {
 }
 
 /*******************************************************************
- * Bed state delivery: Occupancy (0x0406/0x0000) and On/Off are sent directly, acknowledged
- * (APS ack, the stack retries ~3x). If that still fails (weak link), the current state is sent
- * again every STATE_RETRY_MS, at most STATE_RETRY_MAX times. The reporting table would send
- * the same unacknowledged: its entries are marked as sent.
+ * Bed state delivery: Occupancy (0x0406/0x0000) and On/Off are sent directly, with APS ack (end to end:
+ * the coordinator's Zigbee chip acknowledges; the stack retries ~3x). v0156: resent until BOTH frames are
+ * acknowledged, with no limit: a watchdog timer sends the current state again after 15 s, then 30 s, 60 s
+ * ... at most every 5 min; also while the link is down (the attempt then waits for the rejoin) and when a
+ * frame got no confirm at all. A newer state replaces the pending one. (v0143: max 8 resends, dropped
+ * while the link was down; a lost IN_BED waited for the button, 2026-12-25.)
+ * The reporting table would send the same unacknowledged: its entries are marked as sent.
  */
 #define STATE_RETRY_MS		15000
-#define STATE_RETRY_MAX		8	// ~2 min
+#define STATE_RETRY_MAX_MS	300000
+#ifdef ZCL_ON_OFF
+#define STATE_ACK_ALL		3	// bit 0 Occupancy, bit 1 On/Off
+#else
+#define STATE_ACK_ALL		1
+#endif
 static ev_timer_event_t *s_state_retry_timer;
-static u8 s_state_retries;
-static u8 s_state_pending;	// 1 = a state send is waiting for its confirms
+static u32 s_state_backoff;
+static u8 s_state_pending;	// 1 = the current state is not acknowledged yet
+static u8 s_state_acked;	// frames acknowledged (STATE_ACK_ALL = done)
 
 /* Reporting entries of this attribute: value counts as reported (no second, unacknowledged copy) */
 static void rep_mark_sent(u16 cluster, u16 attr) {
@@ -169,10 +178,16 @@ static void rep_mark_sent(u16 cluster, u16 attr) {
 	}
 }
 
+static s32 state_retry_cb(void *arg);
+
+/* Send the current state (both frames) and arm the watchdog for the next attempt */
 static void state_send(void) {
-	if(!zb_isDeviceJoinedNwk() || g_sensorAppCtx.linkDown)
-		return;	// after the rejoin the reporting table / button sends it
 	s_state_pending = 1;
+	s_state_acked = 0;
+	timer_cancel(&s_state_retry_timer);
+	s_state_retry_timer = TL_ZB_TIMER_SCHEDULE(state_retry_cb, NULL, s_state_backoff);
+	if(!zb_isDeviceJoinedNwk() || g_sensorAppCtx.linkDown)
+		return;	// no network now: the watchdog tries again
 	bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, ZCL_ATTRID_OCCUPANCY);
 	rep_mark_sent(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, ZCL_ATTRID_OCCUPANCY);
 #ifdef ZCL_ON_OFF
@@ -183,29 +198,46 @@ static void state_send(void) {
 
 static s32 state_retry_cb(void *arg) {
 	s_state_retry_timer = NULL;
+	if(!s_state_pending)
+		return -1;
+	zcl_occupAttr.state_resends++;	// 0x513C
+	s_state_backoff <<= 1;
+	if(s_state_backoff > STATE_RETRY_MAX_MS)
+		s_state_backoff = STATE_RETRY_MAX_MS;
 	state_send();
 	return -1;
 }
 
-/* APS data confirm of endpoint 1 (zcl_appCb.c): a bed state frame that got no ack -> send again */
+/* A new bed state: send it, retries from 15 s again */
+static void state_send_new(void) {
+	s_state_backoff = STATE_RETRY_MS;
+	state_send();
+}
+
+/* APS data confirm of endpoint 1 (zcl_appCb.c): both bed state frames acknowledged -> done */
 void bed_aps_cnf(u16 cluster, u8 status) {
-	if(cluster != ZCL_CLUSTER_MS_OCCUPANCY_SENSING
+	u8 bit;
+	if(cluster == ZCL_CLUSTER_MS_OCCUPANCY_SENSING)
+		bit = 1;
 #ifdef ZCL_ON_OFF
-		&& cluster != ZCL_CLUSTER_GEN_ON_OFF
+	else if(cluster == ZCL_CLUSTER_GEN_ON_OFF)
+		bit = 2;
 #endif
-		)
+	else
 		return;
-	if(status == APS_STATUS_SUCCESS || !s_state_pending)
+	if(!s_state_pending)
 		return;
-	sws_printf("bed: state not acked %04x:%02x\n", cluster, status);
-	if(s_state_retry_timer)
-		return;	// one resend covers both frames
-	if(s_state_retries >= STATE_RETRY_MAX) {
-		s_state_pending = 0;
-		return;
+	if(status != APS_STATUS_SUCCESS) {
+		sws_printf("bed: state not acked %04x:%02x\n", cluster, status);
+		return;	// the watchdog sends it again
 	}
-	s_state_retries++;
-	s_state_retry_timer = TL_ZB_TIMER_SCHEDULE(state_retry_cb, NULL, STATE_RETRY_MS);
+	/* (an Occupancy confirm can also belong to another 0x0406 attribute sent at the same time, e.g. a
+	 * radar fault flag: rare; then a lost state frame would not be resent) */
+	s_state_acked |= bit;
+	if(s_state_acked == STATE_ACK_ALL) {
+		s_state_pending = 0;
+		timer_cancel(&s_state_retry_timer);
+	}
 }
 
 #if RADAR_PWR_FET && !RADAR_STRESS_TEST
@@ -258,8 +290,7 @@ static void bed_set_state(u8 in_bed) {
 #ifdef ZCL_ON_OFF
 	g_zcl_onOffAttrs.onOff = in_bed ? ZCL_ONOFF_STATUS_ON : ZCL_ONOFF_STATUS_OFF;	// Tasmota "Power"
 #endif
-	s_state_retries = 0;
-	state_send();
+	state_send_new();
 }
 
 /*******************************************************************
@@ -1227,7 +1258,9 @@ static const u16 cfg_frame3[] = { 0x511C, 0x511D, 0x511E, 0x511F, 0x5120, 0x5129
 	0x5136,
 #endif
 #elif RADAR_PWR_FET
-	0x513A, 0x513B,
+	0x513C, 0x513A, 0x513B,
+#else
+	0x513C,
 #endif
 	0 };
 #if RADAR_STRESS_TEST
