@@ -223,6 +223,30 @@ typedef struct {
 	u8 radar_nmf;		// AT+NMF (guessed from the boot banner "NMF=3"), 0 = not sent
 	u16 bed_leave;		// s: IN_BED, radar OUT must stay low this long before the OFF_BED check
 	u8 bed_rejoin;		// min after OFF_BED: radar presence -> check at once (no quiet time), 0 = off
+	u8 verify_min;		// min: OFF_BED only after this long without confirmed presence at verify thresholds, 0 = off
+	u8 verify_th;		// R1TH while verifying, 0 = auto (calibration empty + 1, else DEF_VERIFY_TH)
+	u8 verify_hits;		// confirmed presence = OUT high in this many 1 s samples within 30 s
+	u8 radar_r1_ack;	// AT+R1 reply (read only, not saved): 0 not sent, 1 OK, 2 no OK
+	u8 verify_state;	// verification running (read only, sent on change): 0 no, 1 yes
+	u8 radar_fault;		// radar did not answer (read only, sent on change): 0 ok, 1 fault
+#if RADAR_PWR_FET && !RADAR_STRESS_TEST
+	u16 radar_pc_count;	// FET build: radar power-cycles for a fault (after a configuration or the listen check)
+	u16 radar_daily;	// FET build: preventive restarts (24 h without a normal bed cycle)
+#endif
+	u16 state_resends;	// bed state frames sent again for a missing APS ack (0x513C, read only, not saved)
+	u8 radar_recover;	// recovery step that brought it back: 0 -, 1 AT+RESET, 2 BREAK, 3 configuration, 255 none
+#if RADAR_STRESS_TEST
+	u32 stress_cycles;	// test build: verification sequences sent to the radar
+	u32 stress_fail_s;	// test build: s after boot when the radar stopped answering, 0 = not yet
+	u8 stress_rx[34];	// test build: last bytes from the radar at the hang (ZCL char string)
+	u16 run_missing;	// test build modes 10/11: sequences without "RUN" within 8 s
+	u16 run_recovered;	// test build modes 10/11: of these, brought back to "RUN" by the recovery command
+#if RADAR_PWR_FET
+	u16 pc_faults;		// test build mode 12: radar faults (deaf, or no "RUN" even after AT+RESET)
+	u16 pc_recovered;	// test build mode 12: of these, fixed by a power-cycle through the FET
+	u32 pc_tries;		// test build mode 12: one decimal digit per fault, the try that fixed it (1..3), 0 = none
+#endif
+#endif
 	u8 cal_log[64];		// calibration trace, ZCL char string (len + "th:%high" per step, '|' = occupied phase)
 	u8 cal_progress;	// calibration progress, sent at each change (not saved): 1 empty phase,
 						// 2 occupied phase, 100 done ok, 0 failed (bed.zb shows it as Humidity)
@@ -268,6 +292,10 @@ typedef struct {
 	u8 radar_nmf;
 	u16 bed_leave;		// added later
 	u8 bed_rejoin;
+	u8 verify_min;
+	u8 verify_th;
+	u8 verify_hits;
+	u32 fw_stamp;		// build stamp: another firmware build -> all defaults (new flash = defaults)
 #endif
 } zcl_occupancy_save_t;
 

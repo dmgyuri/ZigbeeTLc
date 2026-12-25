@@ -227,7 +227,11 @@ void task_keys(void) {
 #endif
 #if !USE_BLE
 			if(zb_isDeviceJoinedNwk() && !g_sensorAppCtx.linkDown) {
+#if USE_BED_LOGIC
+				app_fastPollWindow(60*1000);	// time to Read/Write settings from the coordinator
+#else
 				app_fastPollWindow(20*1000);
+#endif
 #ifdef ZCL_POLL_CTRL
 				sensorDevice_zclCheckInCmdSend();
 #endif

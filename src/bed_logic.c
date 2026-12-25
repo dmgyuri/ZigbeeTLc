@@ -95,6 +95,10 @@ static void occ_update(void) {
 }
 
 static void bed_send_attr(u16 cluster, u16 attr);
+static void state_send(void);
+#if RADAR_STRESS_TEST
+static void stress_start(void);
+#endif
 
 /* Reporting entry for this attribute: with on_change it counts when it reports changes,
  * else only when a button press makes it report (minInterval > 0, see app_set_thb_report) */
@@ -138,10 +142,139 @@ static s32 rejoin_timer_cb(void *arg) {
 	return -1;
 }
 
+/*******************************************************************
+ * Bed state delivery: Occupancy (0x0406/0x0000) and On/Off are sent directly, with APS ack (end to end:
+ * the coordinator's Zigbee chip acknowledges; the stack retries ~3x). v0156: resent until BOTH frames are
+ * acknowledged, with no limit: a watchdog timer sends the current state again after 15 s, then 30 s, 60 s
+ * ... at most every 5 min; also while the link is down (the attempt then waits for the rejoin) and when a
+ * frame got no confirm at all. A newer state replaces the pending one. (v0143: max 8 resends, dropped
+ * while the link was down; a lost IN_BED waited for the button, 2026-12-25.)
+ * The reporting table would send the same unacknowledged: its entries are marked as sent.
+ */
+#define STATE_RETRY_MS		15000
+#define STATE_RETRY_MAX_MS	300000
+#ifdef ZCL_ON_OFF
+#define STATE_ACK_ALL		3	// bit 0 Occupancy, bit 1 On/Off
+#else
+#define STATE_ACK_ALL		1
+#endif
+static ev_timer_event_t *s_state_retry_timer;
+static u32 s_state_backoff;
+static u8 s_state_pending;	// 1 = the current state is not acknowledged yet
+static u8 s_state_acked;	// frames acknowledged (STATE_ACK_ALL = done)
+
+/* Reporting entries of this attribute: value counts as reported (no second, unacknowledged copy) */
+static void rep_mark_sent(u16 cluster, u16 attr) {
+	zclAttrInfo_t *a = zcl_findAttribute(SENSOR_DEVICE_ENDPOINT, cluster, attr);
+	if(!a)
+		return;
+	u8 len = zcl_getAttrSize(a->type, a->data);
+	if(len > REPORTABLE_CHANGE_MAX_ANALOG_SIZE)
+		len = REPORTABLE_CHANGE_MAX_ANALOG_SIZE;
+	for(int i = 0; i < ZCL_REPORTING_TABLE_NUM; i++) {
+		reportCfgInfo_t *e = &reportingTab.reportCfgInfo[i];
+		if(e->used && e->clusterID == cluster && e->attrID == attr && e->endPoint == SENSOR_DEVICE_ENDPOINT)
+			memcpy(e->prevData, a->data, len);
+	}
+}
+
+static s32 state_retry_cb(void *arg);
+
+/* Send the current state (both frames) and arm the watchdog for the next attempt */
+static void state_send(void) {
+	s_state_pending = 1;
+	s_state_acked = 0;
+	timer_cancel(&s_state_retry_timer);
+	s_state_retry_timer = TL_ZB_TIMER_SCHEDULE(state_retry_cb, NULL, s_state_backoff);
+	if(!zb_isDeviceJoinedNwk() || g_sensorAppCtx.linkDown)
+		return;	// no network now: the watchdog tries again
+	bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, ZCL_ATTRID_OCCUPANCY);
+	rep_mark_sent(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, ZCL_ATTRID_OCCUPANCY);
+#ifdef ZCL_ON_OFF
+	bed_send_attr(ZCL_CLUSTER_GEN_ON_OFF, ZCL_ATTRID_ONOFF);
+	rep_mark_sent(ZCL_CLUSTER_GEN_ON_OFF, ZCL_ATTRID_ONOFF);
+#endif
+}
+
+static s32 state_retry_cb(void *arg) {
+	s_state_retry_timer = NULL;
+	if(!s_state_pending)
+		return -1;
+	zcl_occupAttr.state_resends++;	// 0x513C
+	s_state_backoff <<= 1;
+	if(s_state_backoff > STATE_RETRY_MAX_MS)
+		s_state_backoff = STATE_RETRY_MAX_MS;
+	state_send();
+	return -1;
+}
+
+/* A new bed state: send it, retries from 15 s again */
+static void state_send_new(void) {
+	s_state_backoff = STATE_RETRY_MS;
+	state_send();
+}
+
+/* APS data confirm of endpoint 1 (zcl_appCb.c): both bed state frames acknowledged -> done */
+void bed_aps_cnf(u16 cluster, u8 status) {
+	u8 bit;
+	if(cluster == ZCL_CLUSTER_MS_OCCUPANCY_SENSING)
+		bit = 1;
+#ifdef ZCL_ON_OFF
+	else if(cluster == ZCL_CLUSTER_GEN_ON_OFF)
+		bit = 2;
+#endif
+	else
+		return;
+	if(!s_state_pending)
+		return;
+	if(status != APS_STATUS_SUCCESS) {
+		sws_printf("bed: state not acked %04x:%02x\n", cluster, status);
+		return;	// the watchdog sends it again
+	}
+	/* (an Occupancy confirm can also belong to another 0x0406 attribute sent at the same time, e.g. a
+	 * radar fault flag: rare; then a lost state frame would not be resent) */
+	s_state_acked |= bit;
+	if(s_state_acked == STATE_ACK_ALL) {
+		s_state_pending = 0;
+		timer_cancel(&s_state_retry_timer);
+	}
+}
+
+#if RADAR_PWR_FET && !RADAR_STRESS_TEST
+/* FET build: every 10 min a tick; every 30 min the radar's serial line is listened to for 6 s (nothing
+ * sent); after 24 h without a normal bed cycle (IN_BED for >= 1 h, then OFF_BED) the radar is restarted
+ * by a power-cycle. A working radar in normal use sees such a cycle every day: no restart, no battery. */
+#define FET_TICK_MS			(10 * 60 * 1000)
+#define FET_LISTEN_TICKS	3		// 30 min
+#define FET_INBED_TICKS		6		// 1 h
+#define FET_DAILY_TICKS		144		// 24 h
+static u16 s_fet_now, s_fet_in_start, s_fet_nocycle;
+static s32 fet_timer_cb(void *arg) {
+	s_fet_now++;
+	if(s_fet_now % FET_LISTEN_TICKS == 0)
+		rc2417_listen_start();
+	if(++s_fet_nocycle >= FET_DAILY_TICKS && rc2417_fet_restart()) {	// (refused during a calibration)
+		s_fet_nocycle = 0;
+		zcl_occupAttr.radar_daily++;
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x513B);
+	}
+	return 0;
+}
+static void fet_start(void) {
+	TL_ZB_TIMER_SCHEDULE(fet_timer_cb, NULL, FET_TICK_MS);
+}
+#endif
+
 static void bed_set_state(u8 in_bed) {
 	if(s_in_bed == in_bed)
 		return;	// no change: no radio traffic
 	s_in_bed = in_bed;
+#if RADAR_PWR_FET && !RADAR_STRESS_TEST
+	if(in_bed)
+		s_fet_in_start = s_fet_now;
+	else if((u16)(s_fet_now - s_fet_in_start) >= FET_INBED_TICKS)
+		s_fet_nocycle = 0;	// normal bed cycle: the radar works
+#endif
 	timer_cancel(&s_leave_timer);
 	timer_cancel(&s_rejoin_timer);
 	/* OFF_BED from a sleeper the radar lost for a while: when it sees him again soon, IN_BED comes
@@ -154,7 +287,10 @@ static void bed_set_state(u8 in_bed) {
 	if(zcl_occupAttr.light_on_occ)
 		light_measure_send(1);	// goes out with the new bed state
 #endif
-	onoff_update(0);	// On/Off attribute (Tasmota "Power") follows IN_BED
+#ifdef ZCL_ON_OFF
+	g_zcl_onOffAttrs.onOff = in_bed ? ZCL_ONOFF_STATUS_ON : ZCL_ONOFF_STATUS_OFF;	// Tasmota "Power"
+#endif
+	state_send_new();
 }
 
 /*******************************************************************
@@ -171,6 +307,114 @@ static s32 hb_timer_cb(void *arg) {
 static void hb_arm(void) {
 	timer_cancel(&s_hb_timer);
 	s_hb_timer = TL_ZB_TIMER_SCHEDULE(hb_timer_cb, NULL, heartbeat_ms());
+}
+
+/*******************************************************************
+ * OFF_BED verification (0x5129 min, 0 = off)
+ *
+ * A still sleeper drops out of the radar at the normal thresholds now and then. So when a check finds
+ * the bed empty in IN_BED, OFF_BED is not reported at once: OUT is sampled every second for 0x5129
+ * min; presence = OUT high in at least 0x512B samples of the last 30 s. Presence ends the
+ * verification (IN_BED kept, normal checks again), OFF_BED after 0x5129 min without presence.
+ * v0152: no radar commands any more (v0145..v0151 switched the radar to sensitive settings here:
+ * every runtime reconfiguration kept the MCU and the radar at 7-8 mA for ~5 s, and the radars hung,
+ * user's measurements 2026-12-23). 0x512A is not used.
+ */
+#define VERIFY_TICK_MS		1000
+#define VERIFY_SKIP_MS		4000	// after (re)configuration: the radar reports a short presence after a restart
+static ev_timer_event_t *s_verify_timer;
+static u8 s_verify;			// 1 = verification running
+static u32 s_verify_hits;	// bit i = OUT high i s ago (last 30 samples)
+static u16 s_verify_left;	// s without presence until OFF_BED
+static u16 s_verify_skip;	// samples ignored after a reconfiguration
+static ev_timer_event_t *s_settle_timer;	// running: the radar was just configured/checked, OUT not valid
+static u8 s_cfg_was_running;
+#define RADAR_SETTLE_MS		8000	// after commands the radar resumes tracking ("RUN") only after a while
+
+static s32 settle_timer_cb(void *arg) {
+	s_settle_timer = NULL;
+	return -1;
+}
+
+static void verify_state_send(void) {
+	if(zcl_occupAttr.verify_state != s_verify) {
+		zcl_occupAttr.verify_state = s_verify;
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x512D);
+	}
+}
+
+static void verify_radar(u8 on) {
+	(void)on;	// v0152: the radar keeps its settings (no runtime AT commands)
+	s_verify_skip = 0;
+}
+
+static void verify_stop(void) {
+	if(!s_verify)
+		return;
+	timer_cancel(&s_verify_timer);
+	s_verify = 0;
+	verify_radar(0);	// normal thresholds and timing again
+	verify_state_send();
+}
+
+static u8 popcount30(u32 v) {
+	u8 n = 0;
+	v &= 0x3fffffff;
+	while(v) {
+		n += v & 1;
+		v >>= 1;
+	}
+	return n;
+}
+
+static s32 verify_timer_cb(void *arg) {
+	if(rc2417_cfg_running()) {
+		s_verify_skip = VERIFY_SKIP_MS / VERIFY_TICK_MS;	// radar not tracking yet
+		return 0;
+	}
+	if(s_verify_skip) {
+		s_verify_skip--;
+		return 0;
+	}
+	s_verify_hits = (s_verify_hits << 1) | (rc2417_read_out() ? 1 : 0);
+	if(popcount30(s_verify_hits) >= (zcl_occupAttr.verify_hits ? zcl_occupAttr.verify_hits : DEF_VERIFY_HITS)) {
+		/* presence: still in bed; sensitive mode only for the window (user 2026-12-20): normal
+		 * settings and checks again, a new drop-out starts a new verification */
+		sws_puts("bed: verify presence\n");
+		s_verify_timer = NULL;
+		verify_stop();
+		if(s_in_bed)
+			hb_arm();
+		return -1;
+	}
+	if(s_verify_left > VERIFY_TICK_MS / 1000) {
+		s_verify_left -= VERIFY_TICK_MS / 1000;
+		return 0;
+	}
+	// no presence for the whole window: the bed is empty
+	s_verify_timer = NULL;
+	verify_stop();
+	s_absent = 0;
+	bed_set_state(0);
+	timer_cancel(&s_hb_timer);
+	return -1;
+}
+
+/* IN_BED and a check found nobody: verify instead of OFF_BED. Returns 0 if verification is off. */
+static int verify_start(void) {
+	if(!zcl_occupAttr.verify_min || !zcl_occupAttr.radar_en)
+		return 0;
+	if(!s_verify) {
+		s_verify = 1;
+		verify_radar(1);
+		verify_state_send();
+	}
+	s_verify_hits = 0;
+	s_verify_left = (u16)zcl_occupAttr.verify_min * 60;
+	timer_cancel(&s_verify_timer);
+	s_verify_timer = TL_ZB_TIMER_SCHEDULE(verify_timer_cb, NULL, VERIFY_TICK_MS);
+	timer_cancel(&s_hb_timer);	// the verification watches all the time
+	return 1;
 }
 
 /*******************************************************************
@@ -197,6 +441,8 @@ static void meas_finish(u8 result) {
 			return;
 		}
 		s_absent = 0;
+		if(s_in_bed && verify_start())
+			return;	// OFF_BED only after the verification window
 		bed_set_state(0);
 	}
 	if(s_in_bed)
@@ -222,6 +468,8 @@ static s32 meas_timer_cb(void *arg) {
 }
 
 static void meas_start(void) {
+	if(s_verify)
+		return;	// the verification watches the radar already
 	if(!zcl_occupAttr.radar_en) {	// radar switched off (0x5108): no check possible
 		meas_finish(2);
 		return;
@@ -270,10 +518,35 @@ static s32 leave_timer_cb(void *arg) {
 /*******************************************************************
  * PIR quiet timer
  */
+/* Radar-only entry: OUT may drop for a few seconds now and then (a still person, a weaker radar:
+ * unit 0x1250 2026-12-20 flickered and never reached IN_BED because each drop cancelled the quiet
+ * time). A drop cancels the quiet time only after ENTRY_GAP_MS without presence. */
+#define ENTRY_GAP_MS	20000
+static ev_timer_event_t *s_gone_timer;	// OUT low in OFF_BED: runs ENTRY_GAP_MS, then quiet time off
+
+static s32 gone_timer_cb(void *arg) {
+	s_gone_timer = NULL;
+	if(!(gpio_read(GPIO_PIR) ? PIR_ON : !PIR_ON))
+		timer_cancel(&s_quiet_timer);	// nobody for ENTRY_GAP_MS: no IN_BED
+	return -1;
+}
+
 static s32 quiet_timer_cb(void *arg) {
 	if(gpio_read(GPIO_PIR) ? PIR_ON : !PIR_ON)
 		return 0;	// PIR still active: wait another period
 	s_quiet_timer = NULL;
+#if RC2417_ALWAYS_ON
+	/* radar-only: presence (with gaps < ENTRY_GAP_MS) for the whole quiet time is the proof itself;
+	 * a 3 s check could fall into a gap */
+	if(zcl_occupAttr.bed_radar_only && !s_in_bed && s_meas == MEAS_IDLE && !s_verify
+		&& (rc2417_read_out() || s_gone_timer)) {
+		timer_cancel(&s_gone_timer);
+		s_absent = 0;
+		bed_set_state(1);
+		hb_arm();
+		return -1;
+	}
+#endif
 	meas_start();
 	return -1;
 }
@@ -619,6 +892,7 @@ static void bed_cal_start(void) {
 		meas_stop();
 	timer_cancel(&s_quiet_timer);
 	timer_cancel(&s_leave_timer);
+	verify_stop();	// IN_BED kept, normal checks after the calibration
 	memset(&s_cal, 0, sizeof(s_cal));
 	zcl_occupAttr.cal_log[0] = 0;
 	s_cal.t_start = clock_time();
@@ -663,6 +937,33 @@ void task_pir(void) {
 #if USE_BED_LIGHT
 		light_arm();
 #endif
+#if RADAR_STRESS_TEST
+		stress_start();
+#elif RADAR_PWR_FET
+		fet_start();
+#endif
+	}
+	zcl_occupAttr.radar_r1_ack = rc2417_r1_ack;
+	if(zcl_occupAttr.radar_fault != rc2417_fault) {
+		zcl_occupAttr.radar_fault = rc2417_fault;
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x512E);	// acknowledged
+	}
+#if RADAR_PWR_FET && !RADAR_STRESS_TEST
+	if(zcl_occupAttr.radar_pc_count != rc2417_pc_count) {
+		zcl_occupAttr.radar_pc_count = rc2417_pc_count;
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x513A);
+	}
+#endif
+	if(zcl_occupAttr.radar_recover != rc2417_recover_step) {
+		zcl_occupAttr.radar_recover = rc2417_recover_step;
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x512F);	// acknowledged
+	}
+	if(rc2417_cfg_running())
+		s_cfg_was_running = 1;	// radar being configured: its OUT is not valid yet
+	else if(s_cfg_was_running) {	// commands over: OUT valid again after RADAR_SETTLE_MS (MCU may sleep)
+		s_cfg_was_running = 0;
+		timer_cancel(&s_settle_timer);
+		s_settle_timer = TL_ZB_TIMER_SCHEDULE(settle_timer_cb, NULL, RADAR_SETTLE_MS);
 	}
 	if(s_cal.state != CAL_IDLE)
 		return;	// calibration running: bed logic paused
@@ -677,7 +978,11 @@ void task_pir(void) {
 	/* The radar runs all the time: when it stops seeing presence while IN_BED, check at once
 	 * instead of waiting for the heartbeat (leaving the bed can be quicker than the radar's hold). */
 	u8 out = rc2417_read_out();
-	if(s_last_out && !out && s_in_bed && s_meas == MEAS_IDLE && !s_quiet_timer && !s_leave_timer) {
+	if(rc2417_cfg_running() || s_settle_timer)
+		out = s_last_out;	// configuration or "AT" check (and RADAR_SETTLE_MS after): OUT not valid
+	if(s_verify)
+		;	// verification: verify_timer_cb samples OUT
+	else if(s_last_out && !out && s_in_bed && s_meas == MEAS_IDLE && !s_quiet_timer && !s_leave_timer) {
 		/* a still sleeper drops out of the radar for a while: OUT must stay low bed_leave s first */
 		if(zcl_occupAttr.bed_leave)
 			s_leave_timer = TL_ZB_TIMER_SCHEDULE(leave_timer_cb, NULL, (u32)zcl_occupAttr.bed_leave * 1000);
@@ -688,13 +993,21 @@ void task_pir(void) {
 	/* Radar-only (0x5115): OFF_BED and the radar starts seeing someone -> quiet timer, as a PIR edge would
 	 * (no LED, no abort); presence gone before it expires -> no check. IN_BED is then reached after
 	 * 'delay' s of continuous radar presence even without a PIR. */
-	if(zcl_occupAttr.bed_radar_only && !s_in_bed && s_meas == MEAS_IDLE) {
-		if(out && !s_last_out && s_rejoin_timer)
+	/* (not for 4 s after a configuration: the radar reports a short presence after a restart,
+	 * e.g. when the verification settings are taken back at OFF_BED) */
+	if(zcl_occupAttr.bed_radar_only && zcl_occupAttr.radar_en && !s_in_bed && s_meas == MEAS_IDLE
+) {
+		/* level, not edge: a rising edge during the 4 s after a configuration (e.g. at boot, someone
+		 * in the room) was lost, and an OUT staying high never gave another one -> never IN_BED
+		 * (new unit 0x1250, 2026-12-20) */
+		if(out && s_rejoin_timer)
 			meas_start();	// just after OFF_BED: one check decides
-		else if(out && !s_last_out && !s_quiet_timer)
-			s_quiet_timer = TL_ZB_TIMER_SCHEDULE(quiet_timer_cb, NULL, quiet_ms());
-		else if(!out && s_last_out && s_quiet_timer && !(gpio_read(GPIO_PIR) ? PIR_ON : !PIR_ON))
-			TL_ZB_TIMER_CANCEL(&s_quiet_timer);
+		else if(out) {
+			timer_cancel(&s_gone_timer);	// seen again: the gap is over
+			if(!s_quiet_timer)
+				s_quiet_timer = TL_ZB_TIMER_SCHEDULE(quiet_timer_cb, NULL, quiet_ms());
+		} else if(s_last_out && s_quiet_timer && !s_gone_timer)
+			s_gone_timer = TL_ZB_TIMER_SCHEDULE(gone_timer_cb, NULL, ENTRY_GAP_MS);
 	}
 	s_last_out = out;
 #endif
@@ -723,6 +1036,14 @@ void task_pir(void) {
 void bed_cfg_changed(void) {
 	if(s_hb_timer)
 		hb_arm();
+	if(s_verify) {
+		if(!zcl_occupAttr.verify_min || !zcl_occupAttr.radar_en) {
+			verify_stop();	// switched off: back to the normal checks
+			if(s_in_bed)
+				hb_arm();
+		}
+	}
+
 #if USE_BED_LIGHT
 	light_arm();	// new period
 #endif
@@ -739,6 +1060,7 @@ static void bed_send_attr(u16 cluster, u16 attr) {
 	epInfo_t dst;
 	TL_SETSTRUCTCONTENT(dst, 0);
 	dst.profileId = HA_PROFILE_ID;
+	dst.txOptions = APS_TX_OPT_ACK_TX;	// acknowledged: the stack retries, a final failure -> bed_aps_cnf()
 	if(zb_bindingTblSearched(cluster, SENSOR_DEVICE_ENDPOINT)) {
 		dst.dstAddrMode = APS_DSTADDR_EP_NOTPRESETNT;
 	} else {
@@ -832,6 +1154,183 @@ static void light_arm(void) {
 }
 #endif
 
+/* Radar health: rc2417_fault comes from the configurations (boot, settings, calibration); v0150..v0152
+ * also sent "AT" checks, which could themselves break the radar's command interface (v0153: none). */
+
+#if RADAR_STRESS_TEST
+/*******************************************************************
+ * Radar stress test (separate test build, user 2026-12-23): does the OFF_BED verification's runtime
+ * reconfiguration hang the radar? Every STRESS_PERIOD_MS the verification settings are switched on or
+ * off (the same partial AT sequence as v0145+: AT, HOLD, MR1TH, R1TH, STIME, ONTH, then "RUN").
+ * The radar not answering "OK" (silent, or only repeating "RUN") = hung: the test stops, no recovery,
+ * the LED flashes briefly every 10 s. 0x5130 = sequences sent, 0x5131 = s after boot at the hang.
+ */
+#define STRESS_PERIOD_MS	30000
+#define STRESS_REPORT_EVERY	120		// cycles (1 h): progress report of 0x5130
+static ev_timer_event_t *s_stress_timer;
+static u32 s_stress_ticks;
+static u8 s_stress_on;
+#if RADAR_PWR_FET
+static u8 s_pc_pending;	// mode 12: power-cycle running
+#endif
+
+static s32 stress_led_cb(void *arg) {
+	light_blink_start(1, 30, 30);	// short flash: radar hung
+	return 0;
+}
+
+static s32 stress_timer_cb(void *arg) {
+	s_stress_ticks++;
+	zcl_occupAttr.run_missing = rc2417_run_missing;
+	zcl_occupAttr.run_recovered = rc2417_run_recovered;
+	if(zcl_occupAttr.stress_fail_s)
+		return -1;	// hung: stopped
+#if RADAR_PWR_FET
+	/* mode 12: a fault (deaf radar, or no "RUN" even after AT+RESET) -> power-cycle through the FET and go on */
+	if(s_pc_pending) {
+		if(rc2417_cfg_running())
+			return 0;
+		s_pc_pending = 0;
+		if(zcl_occupAttr.pc_tries < 100000000)
+			zcl_occupAttr.pc_tries = zcl_occupAttr.pc_tries * 10 + (rc2417_fault ? 0 : rc2417_cfg_try());
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5139);
+		if(!rc2417_fault) {
+			zcl_occupAttr.pc_recovered++;
+			bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5137);
+			bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5138);
+			return 0;
+		}
+		// power-cycles did not help: stop below
+	} else if(rc2417_fault && rc2417_stress_mode == 12) {
+		if(rc2417_cfg_running())
+			return 0;	// still waiting for "RUN" / AT+RESET
+		zcl_occupAttr.pc_faults++;
+		rc2417_rx_tail(zcl_occupAttr.stress_rx, sizeof(zcl_occupAttr.stress_rx) - 2);	// what it hung after
+		s_pc_pending = 1;
+		rc2417_power_cycle();
+		return 0;
+	}
+#endif
+	if(rc2417_fault) {
+		zcl_occupAttr.stress_fail_s = s_stress_ticks * (STRESS_PERIOD_MS / 1000);
+		rc2417_rx_tail(zcl_occupAttr.stress_rx, sizeof(zcl_occupAttr.stress_rx) - 2);
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5130);
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5131);
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5133);
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5134);
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5135);
+#if RADAR_PWR_FET
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5137);
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5138);
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5139);
+#endif
+		TL_ZB_TIMER_SCHEDULE(stress_led_cb, NULL, 10000);
+		s_stress_timer = NULL;
+		return -1;
+	}
+	if(rc2417_cfg_running() || s_cal.state != CAL_IDLE)
+		return 0;	// previous sequence (or a calibration) still running
+	s_stress_on ^= 1;
+	rc2417_stress_mode = (zcl_occupAttr.verify_th >= 1 && zcl_occupAttr.verify_th <= 12) ? zcl_occupAttr.verify_th : 5;
+	rc2417_stress_seq(s_stress_on);
+	zcl_occupAttr.stress_cycles++;
+	if(zcl_occupAttr.stress_cycles % STRESS_REPORT_EVERY == 0)
+		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x5130);
+	return 0;
+}
+
+static void stress_start(void) {
+	s_stress_timer = TL_ZB_TIMER_SCHEDULE(stress_timer_cb, NULL, STRESS_PERIOD_MS);
+}
+#endif
+
+/*******************************************************************
+ * Settings report: all settings of cluster 0x0406 in a few report frames, so the coordinator
+ * sees them without a Read (a sleepy end device answers a Read only if it polls within the
+ * parent's buffer time). Sent ~1 s after the last write to 0x0406 and 2 s after a button press.
+ */
+static const u16 cfg_frame1[] = { 0x5101, 0x5102, 0x5107, 0x5108, 0x5116, 0x5117, 0x5118, 0x5119, 0x511A, 0x5124, 0x5125, 0x512E, 0x512F, 0 };
+static const u16 cfg_frame2[] = { ZCL_ATTRID_PIR_OCCU2UNOCCU_DELAY, 0x5110, 0x5111, 0x5112, 0x5113, 0x5114, 0x5115, 0x5127, 0x5128, 0 };
+static const u16 cfg_frame3[] = { 0x511C, 0x511D, 0x511E, 0x511F, 0x5120, 0x5129, 0x512A, 0x512B, 0x512C, 0x512D,
+#if RADAR_STRESS_TEST
+	0x5130, 0x5131, 0x5132,
+#if RADAR_PWR_FET
+	0x5136,
+#endif
+#elif RADAR_PWR_FET
+	0x513C, 0x513A, 0x513B,
+#else
+	0x513C,
+#endif
+	0 };
+#if RADAR_STRESS_TEST
+static const u16 cfg_frame4[] = { 0x5133, 0x5134, 0x5135,
+#if RADAR_PWR_FET
+	0x5137, 0x5138, 0x5139,
+#endif
+	0 };	// last radar bytes (up to 34 bytes alone)
+static const u16 * const cfg_frames[] = { cfg_frame1, cfg_frame2, cfg_frame3, cfg_frame4 };
+#else
+static const u16 * const cfg_frames[] = { cfg_frame1, cfg_frame2, cfg_frame3 };
+#endif
+#define CFG_FRAMES	(sizeof(cfg_frames) / sizeof(cfg_frames[0]))
+#define CFG_FRAME_MAX	14
+static ev_timer_event_t *s_cfg_timer;
+static u8 s_cfg_frame;
+
+static void cfg_send_frame(const u16 *ids) {
+	struct {
+		u8 numAttr;
+		zclReport_t attr[CFG_FRAME_MAX];
+	} rep;
+	rep.numAttr = 0;
+	for(; *ids && rep.numAttr < CFG_FRAME_MAX; ids++) {
+		zclAttrInfo_t *a = zcl_findAttribute(SENSOR_DEVICE_ENDPOINT, ZCL_CLUSTER_MS_OCCUPANCY_SENSING, *ids);
+		if(!a)
+			continue;
+		rep.attr[rep.numAttr].attrID = a->id;
+		rep.attr[rep.numAttr].dataType = a->type;
+		rep.attr[rep.numAttr].attrData = a->data;
+		rep.numAttr++;
+	}
+	if(!rep.numAttr)
+		return;
+	epInfo_t dst;
+	TL_SETSTRUCTCONTENT(dst, 0);
+	dst.profileId = HA_PROFILE_ID;
+	dst.txOptions = APS_TX_OPT_ACK_TX;	// weak link: APS retries
+	dst.dstAddrMode = APS_SHORT_DSTADDR_WITHEP;	// always the coordinator (settings are not bound data)
+	dst.dstAddr.shortAddr = 0x0000;
+	dst.dstEp = 1;
+	zcl_sendReportAttrsCmd(SENSOR_DEVICE_ENDPOINT, &dst, TRUE, ZCL_FRAME_SERVER_CLIENT_DIR,
+		ZCL_CLUSTER_MS_OCCUPANCY_SENSING, (zclReportCmd_t *)&rep);
+}
+
+static s32 cfg_timer_cb(void *arg) {
+	if(!zb_isDeviceJoinedNwk() || g_sensorAppCtx.linkDown || s_cfg_frame >= CFG_FRAMES) {
+		s_cfg_timer = NULL;
+		return -1;
+	}
+	cfg_send_frame(cfg_frames[s_cfg_frame++]);
+	if(s_cfg_frame >= CFG_FRAMES) {
+		s_cfg_timer = NULL;
+		return -1;
+	}
+	return 400;	// next frame: one at a time through the parent
+}
+
+/* Send all settings 'ms' from now (a new call restarts the wait: several writes = one report) */
+void bed_cfg_report(u32 ms) {
+#if RADAR_STRESS_TEST
+	rc2417_rx_tail(zcl_occupAttr.stress_rx, sizeof(zcl_occupAttr.stress_rx) - 2);	// current last radar bytes
+	zcl_occupAttr.run_missing = rc2417_run_missing;
+	zcl_occupAttr.run_recovered = rc2417_run_recovered;
+#endif
+	timer_cancel(&s_cfg_timer);
+	s_cfg_frame = 0;
+	s_cfg_timer = TL_ZB_TIMER_SCHEDULE(cfg_timer_cb, NULL, ms);
+}
+
 /* Button press: report occupancy. app_set_thb_report() covers only reporting entries with
  * minInterval > 0 (minInterval 0 = on change only), and a freshly paired device may have none:
  * send it here then, to the binding if there is one, else to the coordinator. */
@@ -842,6 +1341,9 @@ void bed_button_report(void) {
 	light_measure_send(1);	// button: always sent
 #endif
 	onoff_update(1);
+	bed_cfg_report(2000);	// settings too, after the presses (3 presses = calibration)
+	/* v0153: no "AT" check after a button press: even a single runtime "AT" left a radar's command
+	 * interface dead (stress test mode 1, 2026-12-23); faults show at configurations only */
 	if(has_report(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, ZCL_ATTRID_OCCUPANCY, 0))
 		return;	// app_set_thb_report() sends it
 	bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, ZCL_ATTRID_OCCUPANCY);

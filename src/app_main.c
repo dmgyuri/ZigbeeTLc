@@ -449,6 +449,9 @@ void app_task(void)
 #endif
 #if USE_SENSOR_RC2417
 			if(!rc2417_busy())	// radar configuration running: stay awake
+#if RADAR_STRESS_TEST
+			if(!rc2417_uart_kept())	// stress mode 9: UART never off
+#endif
 #endif
 			drv_pm_lowPowerEnter();
 		}

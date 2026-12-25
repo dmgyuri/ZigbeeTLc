@@ -72,7 +72,7 @@ Elem behelyezése után a LED az elemfeszültséget villogja: 3,2 V vagy több =
 | 0x5116 | uint16 | AT+FTIME, ms (0 = alap) | 500 |
 | 0x5117 | uint16 | AT+STIME, ms (0 = alap) | 1000 (gyári: 200; üres szobában 1000 ms ~ötödére csökkenti a radar áramát) |
 | 0x5118 | uint16 | AT+HOLD, mp (0 = alap) | 10 |
-| 0x5119 | uint16 | AT+R1, cm (zóna 1 határa; 0 = nem küldi) | 0 |
+| 0x5119 | uint16 | AT+R1 (zóna 1 határa; 0 = nem küldi). Mértékegysége nem ismert: 250-nel (v0145) az eszköz nem érzékelt; csak teszthez, a 0x512C-vel együtt | 0 |
 | 0x511A | uint8 | AT+ONTH (0 = alap) | 1 |
 | 0x511B | bool | AT+RESET a konfiguráció végén (a gyári fw nem küldi, nem ellenőrzött) | 0 |
 | 0x511C | uint16 | fényérzékelő (16-os láb, PB6) mérési periódusa, mp (0 = ki, min. 5); küldés csak 10 %-nál nagyobb változásnál | 600 |
@@ -84,8 +84,15 @@ Elem behelyezése után a LED az elemfeszültséget villogja: 3,2 V vagy több =
 | 0x5124 | uint8 | AT+CFAR (kísérleti, a parancsnév a radar bekapcsolási listájából kikövetkeztetve), 0 = nem küldi | 0 |
 | 0x5125 | uint8 | AT+NMF (kísérleti, ugyanígy), 0 = nem küldi | 0 |
 | 0x5126 | char string | kalibrációs napló: „w<mp>” = mikor lett csendes a radar, utána lépésenként „küszöb:%”, „|” után a foglalt rész | – |
-| 0x5127 | uint16 | IN_BED-ben a radar kimenetének ennyi mp-ig folyamatosan alacsonynak kell lennie, mielőtt az OFF_BED-ellenőrzés indul (mozdulatlan alvót a radar időnként elveszít) | 120 |
+| 0x5127 | uint16 | IN_BED-ben a radar kimenetének ennyi mp-ig folyamatosan alacsonynak kell lennie, mielőtt az OFF_BED-ellenőrzés indul (mozdulatlan alvót a radar időnként elveszít) | 30 |
 | 0x5128 | uint8 | OFF_BED után ennyi percig a radar jelenléte azonnal ellenőrzést indít (nincs 60 mp-es csendidő), így egy tévesen kiesett alvó gyorsan visszakerül IN_BED-be; 0 = ki | 15 |
+| 0x5129 | uint8 | OFF_BED-ellenőrzés, perc: ha IN_BED-ben a mérés üres ágyat talál, az OFF_BED csak ennyi perc jelenlét nélküli figyelés után jön (v0152-től a radar beállításai nem változnak közben); 0 = ki | 2 |
+| 0x512A | uint8 | v0152-től nem használt (v0145–v0151: R1TH az ellenőrzés alatt) | 0 |
+| 0x512B | uint8 | jelenlét az ellenőrzés alatt = a radar kimenete az utolsó 30 másodpercenkénti mintából legalább ennyiben magas (1..30) | 5 |
+| 0x512C | uint8 | az AT+R1 parancs válasza a legutóbbi teljes konfigurációnál (csak olvasható): 0 nem ment ki, 1 OK, 2 nem jött OK | – |
+| 0x512D | uint8 | ellenőrzés fut (csak olvasható, változáskor elküldve): 0 nem, 1 igen | 0 |
+| 0x512E | uint8 | radar hiba (csak olvasható, változáskor nyugtázva elküldve): 0 = válaszol, 1 = egy konfigurálásnál (indulás, átírás, kalibrálás) nem válaszolt, vagy (v0154-től) utána AT+RESET-tel sem tért vissza mérésbe (nincs „RUN”). v0153-tól nincs külön AT-ellenőrzés (v0150–v0152: 30 percenként / gombnyomásra; már egyetlen futás közbeni AT is elronthatja a radar parancsfogadását) | 0 |
+| 0x512F | uint8 | v0154-től: 1 = egy konfigurálás után elmaradt a „RUN” (a radar parancsmódban maradt, nem mért), és az azonnali AT+RESET visszahozta; 2 = (csak FET-es firmware, v0155) áramtalanítás hozta vissza; 255 = az AT+RESET sem hozta vissza (ekkor 512E = 1). Minden konfigurálás (indulás, beállítás írása, kalibrálási lépés) után 8 mp-ig figyeli a RUN-t; máskor nem szól a radarhoz. (v0151–v0152: helyreállítási kör eredménye) | 0 |
 | 0x5114 | bool | diagnosztika: 0x0000 bit1 = PIR, bit2 = radar OUT élőben (nem mentődik) | 0 |
 
 Tasmota példák (a `0x1234` helyére az eszköz címe vagy neve kerül):
@@ -97,6 +104,44 @@ ZbSend {"Device":"0x1234","Write":{"0406/5109%10":1}}    # LED villog PIR-re (te
 ZbSend {"Device":"0x1234","Read":{"0406/0000":1}}
 ZbBind {"Device":"0x1234","Cluster":"0x0406"}
 ```
+
+### Radar-terhelési teszt (külön tesztfirmware: ZG204ZM_BED_STRESS_*.bin, NEM normál használatra)
+
+Build: `make_bed_stress.sh`. 30 mp-enként elküld egy AT-sorozatot a radarnak; a sorozat a 0x5132-vel választható (uint8, mentve, a módváltás után vedd ki az elemet 1 percre):
+1 = csak „AT”; 2 = „AT” + AT+RESET; 3 = „AT” + AT+ONTH mindig ugyanazzal az értékkel; 4 = „AT” + AT+HOLD felváltva 10/11; 5 (alap) = az OFF_BED-ellenőrzés be/ki sorozata, mint a v0145–v0151-ben (AT, HOLD, MR1TH, R1TH, STIME, ONTH); 6 = 5 + AT+RESET a végén; 7 = 5 lassú időzítéssel (300 ms a parancsok között, 500 ms STOP után); 8 = 1, de az „AT” előtt egy ébresztő üres sor és 100 ms szünet. 9 = 1, de az MCU UART-ja az első sorozattól végig bekapcsolva marad (a PB1 láb nem vált vissza bemenetre); ehhez az MCU nem alszik. 10 / 11 = 1, de ha a sorozat után 8 mp-en belül nem jön „RUN” (a radar parancsmódban maradt, nem mér), azonnal küld egy AT+RESET-et (10) vagy AT+ONTH-t (11), és újabb 8 mp-ig várja a RUN-t; ha az sem jön, hiba (a teszt leáll). 0x5134 = hányszor maradt el a RUN, 0x5135 = ebből hányszor hozta vissza a mentő parancs (mindkettő a gombnyomásos jelentésben is).
+
+**v0155:** bekapcsoláskor (elem behelyezése) az első parancs csak a radar indulási kiírásának vége után megy (300 ms csend, legalább 1,5 mp, legfeljebb 5 mp): a kiírás közben kapott „AT” megsüketítheti a radart (FET-es teszt 2026-12-23).
+
+**FET-es normál firmware** (`make_bed_fet.sh`, `ZG204ZM_BED_FET_*.bin`, csak a FET-módosítással: gate a 22-es lábon, felhúzó ≥ 1 MΩ): ha konfigurálás után (indulás, beállítás írása, kalibrálás vége) a radar süket, vagy az AT+RESET után sem jön RUN, áramtalanítja (1, 3, 10 mp), legfeljebb kétszer egymás után; utána 512E = 1. Mérés közben nem szól a radarhoz.
+
+**v0156 (FET: v0157) – ágyállapot kézbesítése:** az Occupancy és On/Off keret addig megy újra, amíg MINDKETTŐRE meg nem jön a koordinátor APS-nyugtája, korlát nélkül: 15 mp, 30 mp, 60 mp … legfeljebb 5 percenként, akkor is, ha épp nincs hálózat (újracsatlakozás után megy), vagy ha egy keretre semmilyen visszajelzés nem jött. Újabb állapot a régit váltja. (v0143–v0155: legfeljebb 8 újraküldés, ~2 perc, és hálózat nélkül el sem ment.) 0x513C (uint16) = hányszor kellett újraküldeni (gombnyomásos jelentésben, elemcserekor nullázódik).
+
+**FET-es v0156:** (1) 30 percenként 6 mp-ig hallgatja a radar soros vonalát (nem küld semmit); mérés közben a radar nem ír semmit, ha mégis (pl. ismételt „RUN”), lefagyott → áramtalanítás és konfigurálás. (2) Ha 24 órán át nem volt normál ágyciklus (legalább 1 óra IN_BED, utána OFF_BED), megelőző újraindítás (áramtalanítás + konfigurálás); ha volt ilyen ciklus, nincs újraindítás. 0x513A (uint16) = hibából adódó áramtalanítások száma (konfigurálás után vagy a hallgatás miatt), 0x513B (uint16) = megelőző újraindítások száma; mindkettő a gombnyomásos jelentésben, elemcserekor nullázódik. Beállítás írásakor a FET-es firmware is áramtalanítja és újrakonfigurálja a radart. Gate felhúzó: 4,7–10 MΩ javasolt (1 MΩ-on alvás közben ~3 µA folyik a belső lehúzón át).
+
+**FET-es stresszteszt** (`make_bed_stress_fet.sh`, `ZG204ZM_BED_STRESS_FET_*.bin`, csak a hardver-módosítással!): P-FET a radar tápjának pozitív ágában, gate a 22-es lábon (PC2), alacsony = radar be. A gate felhúzó ellenállása legyen ≥ 1 MΩ (100 kΩ nem jó: alvás közben a belső 100 kΩ-os lehúzó tartja alacsonyan a gate-et, a kettő együtt félútra húzná). 12-es mód (`"0406/5132%20":12`): 30 mp-enként „AT”, hiányzó RUN esetén AT+RESET (mint a 10-es); ha a radar megsüketül vagy az AT+RESET sem hozza vissza, áramtalanítja a radart 0x5136 ms-ig (uint16, alap 1000, nem mentődik: elemcsere után újra kell írni, `"0406/5136%21":3000`), majd teljes konfiguráció (legfeljebb 3-szor), és a teszt folytatódik. Kikapcsolt radarnál a TX/RX lábakon nincs felhúzás (ne táplálja a radart az I/O lábakon át). 0x5137 = hibák száma, 0x5138 = ebből hányat javított az áramtalanítás; ha egyik sem segít, a teszt leáll (villogás). v0158-tól: bekapcsolás után az első parancs csak akkor megy, ha a radar indulási kiírása véget ért (300 ms csend, legalább 1,5 mp, legfeljebb 5 mp a bekapcsolástól); a próbák kikapcsolási ideje nő: 5136 × 1, × 3, × 10. 0x5139 (uint32) = hibánként egy számjegy: hányadik próba javította (1–3), 0 = egyik sem; pl. 120 = 1. hiba az 1., 2. hiba a 2. próbára javult, a 3. nem.
+Minden parancsnál OK-ra vár (max 600 ms, 3 próba; STOP/ERR után 6), a sorozat végén a RUN-ra (max 8 s). Ha a sorozat első „AT”-jére nem jön OK/STOP/ERR (néma vagy csak RUN-t ismétel), a teszt leáll, nem éleszt, a LED 10 mp-enként felvillan. 0x5130 = elküldött sorozatok, 0x5131 = hány mp-cel az indulás után akadt el, 0x5133 = a radartól kapott utolsó 32 karakter (| = sorvég; fagyáskor és gombnyomás utáni riportban is). Az AT-ellenőrzés és a helyreállítás ki van kapcsolva.
+
+### OFF_BED-ellenőrzés (v0145-től, v0152-től radarparancs nélkül)
+
+Ha IN_BED-ben a radar elveszíti az alvót, és az ellenőrző mérés is üres ágyat talál, az OFF_BED nem jön azonnal: a firmware 0x5129 percig (alap: 2) másodpercenként figyeli a radar kimenetét. Ha 30 mp-en belül legalább 0x512B mintában jelenlétet lát, marad az IN_BED. Ha nem, jön az OFF_BED. A v0145–v0151 ilyenkor érzékenyebb beállításra kapcsolta a radart; minden ilyen átkonfigurálás kb. 5 mp-ig 7–8 mA-t vett fel, és a radarok lefagytak (mérés 2026-12-23), ezért ez kikerült. A radarral csak induláskor, kalibráláskor, beállítás-átíráskor és gombnyomás után beszél a firmware.
+
+Teszt: feküdj be, várd meg az IN_BED-et, kelj fel, és menj ki a szobából. Az OFF_BED kb. 3 perc múlva jön (30 mp csend + mérés + 2 perc).
+
+### Alapértékek minden flashelés után (v0144-től)
+
+Minden új firmware-build az első indításkor a táblázat alapértékeivel indul, a korábban beírt beállításokat (és a kalibráció eredményét) nem veszi át. A Zigbee-párosítás megmarad. Ugyanazon a builden belül a beírt értékek elemcsere után is megmaradnak.
+
+### Ágyállapot nyugtázva (v0143-tól)
+
+IN_BED/OFF_BED változáskor az Occupancy (0x0406/0x0000) és az On/Off közvetlenül, APS-nyugtázással megy ki (a stack kb. 3-szor ismétel). Ha így sem jön nyugta, az eszköz 15 mp-enként újraküldi az aktuális állapotot, legfeljebb 8-szor (kb. 2 percig). A riporttábla ugyanezt nem küldi el még egyszer nyugtázás nélkül.
+
+### Beállítások olvasása és írása (v0142-től)
+
+Az eszköz alszik, és csak 20 mp-enként kérdezi le a szülőjét (koordinátor vagy router), a szülő viszont csak néhány másodpercig tartja meg a neki szóló üzenetet. Ezért egy magában kiadott Read vagy Write többnyire elvész. Helyette:
+
+1. Nyomd meg röviden a gombot. Utána 60 mp-ig másodpercenként kérdez le az eszköz, ilyenkor a Read és a Write megbízhatóan célba ér. Minden beérkező parancs további 30 mp-cel hosszabbítja ezt az ablakot.
+2. A gombnyomás után 2 mp-cel az eszköz magától elküldi az összes beállítást három riportban (0x5101, 0x5102, TRITH, radar-időzítések, CFAR/NMF; 0x0010, 0x5110–0x5115, 0x5127, 0x5128; fény és kalibráció). Tasmotában ezek a ZbReceived sorokban `"0406/5102":12` formában látszanak, Read nélkül.
+3. Bármely 0x0406-os Write után 1 mp-cel ugyanez a riport újra elmegy, így látszik, hogy az írás tényleg tárolódott.
 
 A radar-paraméterek (0x5101–0x5106, 0x5116–0x511B, TRITH) írása után 3 mp-cel a firmware újraküldi a teljes AT-konfigurációt a radarnak (a soros vonalon, 17-es láb, látszik a válasz: OK vagy hiba).
 

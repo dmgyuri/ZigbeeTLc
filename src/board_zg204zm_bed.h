@@ -41,14 +41,23 @@
 #define DEF_BED_SETTLE_SEC		0	// radar always on: no warm-up needed
 #define DEF_BED_SAMPLE_SEC		3	// seconds watching OUT
 #define DEF_BED_CONFIRM			1	// extra checks before IN_BED -> OFF_BED
-#define DEF_BED_LEAVE_SEC		120	// IN_BED: radar OUT low this long before the OFF_BED check (0x5127);
+#define DEF_BED_LEAVE_SEC		30	// IN_BED: radar OUT low this long before the OFF_BED check (0x5127);
 									// a still sleeper drops out of the radar for a while (2026-12-15)
+#if RADAR_STRESS_TEST
+#define DEF_VERIFY_MIN			0	// test build: the stress test sends the verification sequences itself
+#else
+#define DEF_VERIFY_MIN			2	// min (0x5129): OFF_BED only after 2 min without confirmed presence at verify thresholds
+#endif
+#define DEF_VERIFY_TH_AUTO		0	// 0x512A: 0 = calibration empty value + 1, uncalibrated DEF_VERIFY_TH
+#define DEF_VERIFY_TH			9	// R1TH while verifying, uncalibrated unit (0x50F6: empty-bed limit 8)
+#define DEF_VERIFY_HITS			5	// 0x512B: OUT high in 5 of the 1 s samples of 30 s = presence
 #define DEF_BED_REJOIN_MIN		15	// after OFF_BED: radar presence -> check at once for this long (0x5128)
 #define DEF_BED_RADAR_ONLY		1	// radar presence starts the quiet timer too: works without the PIR
 #define DEF_BED_RADAR_HOLD_SEC	10	// AT+HOLD: radar OUT falls 10 s after the last detection (0x5118)
 #define DEF_RADAR_FTIME			500	// AT+FTIME ms, stock value (0x5116)
 #define DEF_RADAR_STIME			1000	// AT+STIME ms (0x5117): empty-room scan period; stock 200 ms = ~5x current in an empty room, 1000 tested OK 2026-12-15
-#define DEF_RADAR_R1			0	// AT+R1 cm, 0 = not sent: radar default (0x5119)
+#define DEF_RADAR_R1			0	// AT+R1 (0x5119), 0 = not sent: radar keeps its own range. 250 in v0145 stopped the
+										// detection on 0x50F6 (2026-12-20): unit/format of AT+R1 unknown
 #define DEF_RADAR_ONTH			1	// AT+ONTH, stock value (0x511A)
 #define DEF_RADAR_RESET			0	// AT+RESET at the end: off, not in the stock firmware (0x511B)
 #define DEF_MOTION_LED			0	// no LED blink on motion in the bedroom
@@ -106,6 +115,17 @@
 #define DEF_RC2417_ENABLE			1
 
 // RC2412 mmWave Radar (no power switch: RC2417_PWR_PIN not defined = always powered)
+#if RADAR_PWR_FET
+/* Test (stress build, user's mod 2026-12-23): P-FET in the radar's supply, gate on pin 22 = PC2, active LOW
+ * (0 = radar on). gpio_init() runs at every wake-up, so the defaults here are the ON state; the internal
+ * 100k pull-down holds the gate low while the MCU sleeps (needs an external gate pull-up >= 1 MOhm). */
+#define RC2417_PWR_PIN		GPIO_PC2
+#define PC2_FUNC			AS_GPIO
+#define PC2_OUTPUT_ENABLE	1
+#define PC2_INPUT_ENABLE	0
+#define PC2_DATA_OUT		0
+#define PULL_WAKEUP_SRC_PC2	PM_PIN_PULLDOWN_100K
+#endif
 #define USE_SENSOR_RC2417	1
 
 // Radar Digital OUT: PA0 (1 = Presence detected, 0 = Clear)

@@ -78,6 +78,14 @@ void sensorDevice_zclDfltRspCmd(u16 clusterId, zclDefaultRspCmd_t *pDftRspCmd);
 void sensorDevice_zclProcessIncomingMsg(zclIncoming_t *pInHdlrMsg)
 {
 	u16 cluster = pInHdlrMsg->msg->indInfo.cluster_id;
+#if USE_BED_LOGIC
+	/* The coordinator talks to us (Read/Write/Configure...): it usually sends more, and a sleepy
+	 * end device gets it only if it polls before the parent drops it -> poll every second for 30 s */
+	app_fastPollWindow(30*1000);
+	if(cluster == ZCL_CLUSTER_MS_OCCUPANCY_SENSING
+		&& (pInHdlrMsg->hdr.cmd == ZCL_CMD_WRITE || pInHdlrMsg->hdr.cmd == ZCL_CMD_WRITE_NO_RSP))
+		bed_cfg_report(1000);	// show what was stored, without a Read
+#endif
 	switch(pInHdlrMsg->hdr.cmd)
 	{
 #ifdef ZCL_READ
@@ -993,6 +1001,10 @@ void taskRetryOnOff(void) {
  */
 void afTestOnOffCb(void *arg) {
 	apsdeDataConf_t *pApsDataCnf = (apsdeDataConf_t *)arg;
+#if USE_BED_LOGIC
+	if(pApsDataCnf->srcEndpoint == SENSOR_DEVICE_ENDPOINT)
+		bed_aps_cnf(pApsDataCnf->clusterId, pApsDataCnf->status);
+#endif
 	if(zb_isDeviceJoinedNwk()
 		&& pApsDataCnf->clusterId == ZCL_CLUSTER_GEN_ON_OFF) {
 	    for (int j = 0; j < APS_BINDING_TABLE_NUM; j++) {
