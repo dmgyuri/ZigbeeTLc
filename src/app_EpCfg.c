@@ -930,7 +930,7 @@ static void mode_defaults(zcl_occupancy_save_t *s) {
 	s->verify_min = PRES_VERIFY_MIN;
 }
 
-void bed_model_set(u8 mode) {
+static void bed_model_set(u8 mode) {
 	static const u8 id_bed[] = ZCL_BASIC_MODEL_ID;
 	static const u8 id_presence[] = PRESENCE_MODEL_ID;
 	if(mode == BED_MODE_PRESENCE)

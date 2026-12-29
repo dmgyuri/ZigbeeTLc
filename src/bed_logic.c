@@ -923,23 +923,30 @@ static void bed_cal_start(void) {
 }
 
 /*******************************************************************
- * Mode choice while joining: two short presses (button up again within 1.5 s, at most 2 s apart) in the
- * pairing window select PRESENCE; none = BED, also when the device was a PRESENCE sensor before.
- * The model name changes at once (the coordinator may read it as soon as the join is through), the
- * mode and its default settings are stored by bed_joined().
+ * Mode choice in the pairing window: one short press = BED, two = PRESENCE (button up again within 1.5 s,
+ * at most 2 s apart); none = the mode stays as it was (user 2026-12-29), BED on a new device. The choice
+ * is stored at once, with the default settings of the mode when it changes; the coordinator reads the
+ * model name right after the join.
  */
+#define SEL_GAP_MS		2000
 extern u8 app_pairing;			// zb_appCb.c
 void app_pairingChosen(void);
-static u8 s_sel_mode, s_sel_on;	// chosen mode, 1 = a window was opened since the last join
 static struct {
 	u8 raw, stable, valid, n;
 	u32 t_raw, t_down, t_up;
 } s_sel;
 
+static void sel_mode(u8 mode) {
+	s_sel.n = 0;
+	if(mode != zcl_occupAttr.dev_mode) {	// same mode: its settings are kept
+		bed_mode_store(mode);
+#if USE_BED_LIGHT
+		light_arm();
+#endif
+	}
+}
+
 void bed_pair_start(void) {
-	s_sel_on = 1;
-	s_sel_mode = BED_MODE_BED;
-	bed_model_set(s_sel_mode);
 	memset(&s_sel, 0, sizeof(s_sel));
 	// a press that is still held (it opened the window) does not count
 	s_sel.raw = s_sel.stable = (gpio_read(BUTTON1) ? BUTTON1_ON : !BUTTON1_ON);
@@ -954,12 +961,17 @@ static void bed_pair_task(void) {
 		s_sel.t_raw = clock_time();
 		return;
 	}
-	if(down == s_sel.stable || !clock_time_exceed(s_sel.t_raw, 30 * 1000))
+	if(down == s_sel.stable) {
+		if(s_sel.n == 1 && !down && clock_time_exceed(s_sel.t_up, SEL_GAP_MS * 1000)) {
+			sel_mode(BED_MODE_BED);	// no second press
+			app_pairingChosen();
+		}
+		return;
+	}
+	if(!clock_time_exceed(s_sel.t_raw, 30 * 1000))
 		return;
 	s_sel.stable = down;
 	if(down) {
-		if(s_sel.n && clock_time_exceed(s_sel.t_up, 2000 * 1000))
-			s_sel.n = 0;	// too long after the previous one
 		s_sel.t_down = clock_time();
 		s_sel.valid = 1;
 		return;
@@ -970,26 +982,15 @@ static void bed_pair_task(void) {
 	}
 	s_sel.t_up = clock_time();
 	if(++s_sel.n >= 2) {
-		s_sel.n = 0;
-		if(s_sel_mode != BED_MODE_PRESENCE) {
-			s_sel_mode = BED_MODE_PRESENCE;
-			bed_model_set(s_sel_mode);
-			app_pairingChosen();
-		}
+		sel_mode(BED_MODE_PRESENCE);
+		app_pairingChosen();
 	}
 }
 
 /* Joined (also a rejoin: nothing to do then) */
 void bed_joined(void) {
-	if(s_sel_on) {
-		s_sel_on = 0;
-		if(s_sel_mode != zcl_occupAttr.dev_mode) {	// same mode: its settings are kept
-			bed_mode_store(s_sel_mode);
-#if USE_BED_LIGHT
-			light_arm();
-#endif
-		}
-	}
+	if(app_pairing && s_sel.n == 1)
+		sel_mode(BED_MODE_BED);	// joined while waiting for a second press
 	rc2417_release();
 }
 

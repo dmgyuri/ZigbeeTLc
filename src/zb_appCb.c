@@ -109,13 +109,27 @@ static s32 app_pairingTimeoutCb(void *arg) {
 	return -1;
 }
 
+#if USE_BED_LOGIC
+/* Shows the current mode: fast blinking = BED, long flashes with short gaps = PRESENCE */
+static void pairing_blink(void) {
+	if(zcl_occupAttr.dev_mode == BED_MODE_PRESENCE)
+		light_blink_start(255, 900, 100);
+	else
+		light_blink_start(255, 250, 250);
+}
+#endif
+
 static void app_pairingStart(void) {
 	app_pairing = 1;
 #if USE_BED_LOGIC
 	bed_pair_start();
 #endif
 	light_blink_stop();
+#if USE_BED_LOGIC
+	pairing_blink();	// stopped by app_pairingStop()
+#else
 	light_blink_start(255, 250, 250);	// fast blink, stopped by app_pairingStop()
+#endif
 	if(timerPairEvt)
 		TL_ZB_TIMER_CANCEL(&timerPairEvt);
 	timerPairEvt = TL_ZB_TIMER_SCHEDULE(app_pairingTimeoutCb, NULL, PAIRING_WINDOW_SEC * 1000);
@@ -134,15 +148,17 @@ void app_pairingRestart(void) {
 	app_pairingStart();
 }
 
-/* PRESENCE mode chosen (bed_logic.c): long flashes with short gaps, a waiting join starts now */
+#if USE_BED_LOGIC
+/* Mode chosen with the button (bed_logic.c): the LED shows it, a waiting join starts now */
 void app_pairingChosen(void) {
 	light_blink_stop();
-	light_blink_start(255, 900, 100);
+	pairing_blink();
 	if(g_sensorAppCtx.timerSteerEvt) {
 		TL_ZB_TIMER_CANCEL(&g_sensorAppCtx.timerSteerEvt);
 		g_sensorAppCtx.timerSteerEvt = TL_ZB_TIMER_SCHEDULE(sensorDevice_bdbNetworkSteerStart, NULL, 100);
 	}
 }
+#endif
 #endif
 
 s32 sensorDevice_bdbNetworkSteerStart(void *arg){
@@ -463,7 +479,7 @@ void zb_bdbCommissioningCb(u8 status, void *arg){
 #endif
 #if USE_BLINK_LED
 #if USE_BED_LOGIC
-			light_blink_start(zcl_occupAttr.dev_mode == BED_MODE_PRESENCE ? 4 : 2, 500, 500);	// joined: 2 slow blinks BED, 4 PRESENCE
+			light_blink_start(zcl_occupAttr.dev_mode == BED_MODE_PRESENCE ? 2 : 1, 500, 500);	// joined: 1 slow blink BED, 2 PRESENCE
 #elif defined(PAIRING_WINDOW_SEC)
 			light_blink_start(2, 500, 500);	// joined: 2 slow blinks
 #else

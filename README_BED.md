@@ -52,19 +52,19 @@ Elem behelyezése után a LED az elemfeszültséget villogja: 3,2 V vagy több =
 ## Gomb és párosítás
 
 - Rövid gombnyomás: az Occupancy (0x0406/0x0000) mindig elmegy, Tasmota-beállítás nélkül is (ha nincs bind, a koordinátornak), az akkumulátor-adatokkal együtt.
-- Hosszú nyomás (kb. 7 mp) vagy első indítás programozás után: gyári alaphelyzet, majd 46 mp párosítási ablak (az első 6 mp a módválasztásé, lásd PRESENCE üzemmód). Ezalatt a LED gyorsan villog, az eszköz nem alszik el, és 3 mp-enként újrapróbálja a csatlakozást. Sikeres join után 2 lassú villanás (PRESENCE módban 4). Ha a 46 mp sikertelenül letelik, a LED kialszik, a csatlakozás leáll, az eszköz alszik.
+- Hosszú nyomás (kb. 7 mp) vagy első indítás programozás után: gyári alaphelyzet, majd 46 mp párosítási ablak (az első 6 mp a módválasztásé, lásd PRESENCE üzemmód). Ezalatt a LED villog, az eszköz nem alszik el, és 3 mp-enként újrapróbálja a csatlakozást. Sikeres join után 1 lassú villanás (BED) vagy 2 (PRESENCE). Ha a 46 mp sikertelenül letelik, a LED kialszik, a csatlakozás leáll, az eszköz alszik.
 - Párosítatlan eszközön rövid gombnyomás: új 46 mp-es párosítási ablak.
 
-## PRESENCE üzemmód (v0159-től)
+## PRESENCE üzemmód (v0159-től, gombkezelés: v0160)
 
 Ugyanaz a firmware ágyérzékelőként (BED) vagy szobai jelenlétérzékelőként (PRESENCE) is működik. A módot a párosításkor kell kiválasztani:
 
-1. Indítsd a párosítást (hosszú gombnyomás kb. 7 mp-ig, majd engedd el), és várd meg a gyors villogást.
-2. **PRESENCE:** az első 6 mp-ben nyomd meg kétszer röviden a gombot (legfeljebb 2 mp szünettel). A LED hosszú felvillanásokra vált (0,9 mp be, 0,1 mp ki), és a csatlakozás azonnal indul. **BED:** ne nyomj semmit, a csatlakozás 6 mp után indul.
-3. Sikeres join: 2 lassú villanás = BED, 4 = PRESENCE.
+1. Indítsd a párosítást (hosszú gombnyomás kb. 7 mp-ig, majd engedd el), és várd meg a villogást. A LED az aktuális módot mutatja: gyors villogás = BED, hosszú felvillanások (0,9 mp be, 0,1 mp ki) = PRESENCE.
+2. Az első 6 mp-ben: **1 rövid nyomás = BED**, **2 rövid nyomás = PRESENCE** (legfeljebb 2 mp szünettel), nincs nyomás = marad az eddigi mód (új eszközön BED). A LED átvált a választott módra, és a csatlakozás indul; nyomás nélkül 6 mp után. Egy nyomásnál 2 mp-ig vár az esetleges másodikra.
+3. Sikeres join: 1 lassú villanás = BED, 2 = PRESENCE.
 
-- Az ablak 46 mp (6 mp választás + 40 mp csatlakozás). A két nyomás 6 mp után is hat, amíg az eszköz nem csatlakozott. Ha a párosítási ablakot rövid gombnyomás nyitotta meg, az a nyomás nem számít bele a kettőbe.
-- Minden új párosítás BED-ről indul, akkor is, ha az eszköz előtte PRESENCE volt. Elemcsere, újracsatlakozás és új firmware nem változtat a módon.
+- Az ablak 46 mp (6 mp választás + 40 mp csatlakozás). A választás 6 mp után is hat, amíg az eszköz nem csatlakozott. Ha a párosítási ablakot rövid gombnyomás nyitotta meg, az a nyomás nem számít bele.
+- A választott mód azonnal elmentődik, és új join, elemcsere, újracsatlakozás és új firmware után is megmarad. Csak a teljes gyári visszaállítás (15 mp-es nyomás) állítja BED-re. Módváltáskor a beállítások az új mód alapértékeire állnak.
 - Modellnév (Basic 0x0005): `ZG-204ZM-bed` vagy `ZG-204ZM-presence`. A bed.zb ezért PRESENCE módban nem érvényes: az Occupancy eredeti nevén látszik. Kapcsold ki a Tasmota automatikus nullázását: `ZbOccupancy <eszköz>,0`.
 - Jelentés: Occupancy (0x0406/0x0000), Illuminance (0x0400) és Power (0x0006, ugyanaz az állapot), ugyanúgy nyugtázva és újraküldve, mint BED módban.
 - Belépés: 60 mp jelenlét után (20 mp-nél rövidebb kiesés nem szakítja meg). Kilépés: kb. 60 mp (kb. 10 mp radartartás + 45 mp + 3 mp ellenőrzés). A kilépés utáni 15 percben (0x5128) az újra megjelenő jelenlét pár mp alatt jelez.
@@ -169,7 +169,7 @@ A radar-paraméterek (0x5101–0x5106, 0x5116–0x511B, TRITH) írása után 3 m
 ```
 mkdir SDK_z && unzip tools/SDK_z.zip -d SDK_z
 tar xjf tools/linux/tc32_gcc_v2.0.tar.bz2 -C tools/linux
-./make_bed.sh        # -> bin/ZG204ZM_BED_v0159.bin
+./make_bed.sh        # -> bin/ZG204ZM_BED_v0160.bin
 ```
 
 ## Flashelés

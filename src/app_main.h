@@ -305,7 +305,6 @@ extern zcl_occupancyAttr_t zcl_occupAttr;
 #if USE_BED_LOGIC
 #define BED_MODE_BED		0
 #define BED_MODE_PRESENCE	1
-void bed_model_set(u8 mode);	// model name of this mode (RAM)
 void bed_mode_store(u8 mode);	// mode to NV, all settings = defaults of the mode
 void zcl_occupanceConfig_save(int init);
 #endif

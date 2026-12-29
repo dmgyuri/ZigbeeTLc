@@ -37,7 +37,7 @@
 #define ZCL_BASIC_MODEL_ID	   {12,'Z','G','-','2','0','4','Z','M','-','b','e','d'} // ZG-204ZM-bed
 #define PRESENCE_MODEL_ID	   {17,'Z','G','-','2','0','4','Z','M','-','p','r','e','s','e','n','c','e'} // ZG-204ZM-presence
 
-/* PRESENCE mode (two short button presses while joining, see bed_logic.c): room presence up to ~5 m.
+/* PRESENCE mode (two short button presses while joining, one = back to BED, see bed_logic.c): room presence up to ~5 m.
  * Same radar and state logic as BED, with these defaults; the PIR is not used. Not tested on hardware yet. */
 #define PRES_ZONE2_M_THRES		10	// zone 2 (2-5 m) motion: factory value of the radar per Docs/radar AT commands.txt
 #define PRES_ZONE2_S_THRES		6	// zone 2 (2-5 m) still: same source (upstream ZG-204ZS: 4)
@@ -91,7 +91,7 @@
 // LED
 #define USE_BLINK_LED		1
 #define PAIRING_WINDOW_SEC	46	// (40 s joining after PAIRING_CHOICE_MS) after a factory reset: LED blinks, no sleep, joining until joined or 40 s; then no joining until a button press
-#define PAIRING_CHOICE_MS	6000	// start of the window: no joining yet, time for the two presses (PRESENCE mode); the
+#define PAIRING_CHOICE_MS	6000	// start of the window: no joining yet, time for the mode choice (1 or 2 presses); the
 										// coordinator reads the model name right after the join
 #define LED_ON				0
 #define LED_OFF				1
