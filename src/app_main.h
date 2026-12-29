@@ -206,6 +206,7 @@ typedef struct {
 	u8 bed_settle;		// seconds after radar configuration before OUT counts
 	u8 bed_sample;		// seconds watching OUT
 	u8 bed_confirm;		// extra checks without presence before IN_BED -> OFF_BED
+	u8 dev_mode;		// BED_MODE_* (0x513D, read only; own NV item)
 	u8 bed_radar_only;	// 1: radar presence also starts the quiet timer (works without PIR)
 	u8 bed_debug;		// 1: report PIR and radar OUT levels too (not saved)
 	u16 radar_ftime;	// AT+FTIME (ms, radar period with presence)
@@ -300,6 +301,14 @@ typedef struct {
 } zcl_occupancy_save_t;
 
 extern zcl_occupancyAttr_t zcl_occupAttr;
+
+#if USE_BED_LOGIC
+#define BED_MODE_BED		0
+#define BED_MODE_PRESENCE	1
+void bed_model_set(u8 mode);	// model name of this mode (RAM)
+void bed_mode_store(u8 mode);	// mode to NV, all settings = defaults of the mode
+void zcl_occupanceConfig_save(int init);
+#endif
 
 /**
  *  @brief  Defined for poll control cluster attributes

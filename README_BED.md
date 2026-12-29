@@ -52,8 +52,27 @@ Elem behelyezése után a LED az elemfeszültséget villogja: 3,2 V vagy több =
 ## Gomb és párosítás
 
 - Rövid gombnyomás: az Occupancy (0x0406/0x0000) mindig elmegy, Tasmota-beállítás nélkül is (ha nincs bind, a koordinátornak), az akkumulátor-adatokkal együtt.
-- Hosszú nyomás (kb. 7 mp) vagy első indítás programozás után: gyári alaphelyzet, majd 40 mp párosítási ablak. Ezalatt a LED gyorsan villog, az eszköz nem alszik el, és 3 mp-enként újrapróbálja a csatlakozást. Sikeres join után 2 lassú villanás. Ha a 40 mp sikertelenül letelik, a LED kialszik, a csatlakozás leáll, az eszköz alszik.
-- Párosítatlan eszközön rövid gombnyomás: új 40 mp-es párosítási ablak.
+- Hosszú nyomás (kb. 7 mp) vagy első indítás programozás után: gyári alaphelyzet, majd 46 mp párosítási ablak (az első 6 mp a módválasztásé, lásd PRESENCE üzemmód). Ezalatt a LED gyorsan villog, az eszköz nem alszik el, és 3 mp-enként újrapróbálja a csatlakozást. Sikeres join után 2 lassú villanás (PRESENCE módban 4). Ha a 46 mp sikertelenül letelik, a LED kialszik, a csatlakozás leáll, az eszköz alszik.
+- Párosítatlan eszközön rövid gombnyomás: új 46 mp-es párosítási ablak.
+
+## PRESENCE üzemmód (v0159-től)
+
+Ugyanaz a firmware ágyérzékelőként (BED) vagy szobai jelenlétérzékelőként (PRESENCE) is működik. A módot a párosításkor kell kiválasztani:
+
+1. Indítsd a párosítást (hosszú gombnyomás kb. 7 mp-ig, majd engedd el), és várd meg a gyors villogást.
+2. **PRESENCE:** az első 6 mp-ben nyomd meg kétszer röviden a gombot (legfeljebb 2 mp szünettel). A LED hosszú felvillanásokra vált (0,9 mp be, 0,1 mp ki), és a csatlakozás azonnal indul. **BED:** ne nyomj semmit, a csatlakozás 6 mp után indul.
+3. Sikeres join: 2 lassú villanás = BED, 4 = PRESENCE.
+
+- Az ablak 46 mp (6 mp választás + 40 mp csatlakozás). A két nyomás 6 mp után is hat, amíg az eszköz nem csatlakozott. Ha a párosítási ablakot rövid gombnyomás nyitotta meg, az a nyomás nem számít bele a kettőbe.
+- Minden új párosítás BED-ről indul, akkor is, ha az eszköz előtte PRESENCE volt. Elemcsere, újracsatlakozás és új firmware nem változtat a módon.
+- Modellnév (Basic 0x0005): `ZG-204ZM-bed` vagy `ZG-204ZM-presence`. A bed.zb ezért PRESENCE módban nem érvényes: az Occupancy eredeti nevén látszik. Kapcsold ki a Tasmota automatikus nullázását: `ZbOccupancy <eszköz>,0`.
+- Jelentés: Occupancy (0x0406/0x0000), Illuminance (0x0400) és Power (0x0006, ugyanaz az állapot), ugyanúgy nyugtázva és újraküldve, mint BED módban.
+- Belépés: 60 mp jelenlét után (20 mp-nél rövidebb kiesés nem szakítja meg). Kilépés: kb. 60 mp (kb. 10 mp radartartás + 45 mp + 3 mp ellenőrzés). A kilépés utáni 15 percben (0x5128) az újra megjelenő jelenlét pár mp alatt jelez.
+- Csak a radar dönt, a PIR-t ez a mód nem használja (a PIR-élek újraindítanák a belépési időt, így egy mozgó ember sosem számítana jelenlétnek).
+- Hatótáv: az 1. (0–2 m) és a 2. (2–5 m) radarzóna él, a 3. (5–10 m) nem. Eltérő alapértékek: 0x5103 = 10, 0x5104 = 6 (kisebb = érzékenyebb), 0x5127 = 45, 0x5113 = 0, 0x5129 = 0. A 2. zóna értékei a radar leírásából valók, hardveren még nem ellenőrzöttek.
+- A 3 gombnyomásos kalibráció PRESENCE módban ki van kapcsolva (ágyhoz való, csak az 1. zónát állítja).
+- 0x513D (uint8, csak olvasható): 0 = BED, 1 = PRESENCE; a gombnyomásos jelentésben, a 0x5103 és 0x5104 értékkel együtt.
+- Mindkét módban új: párosítatlan eszköz a radart csak a sikeres join után konfigurálja (egyszer, a választott módhoz).
 
 ## Zigbee attribútumok (Occupancy Sensing cluster 0x0406, endpoint 1)
 
@@ -150,7 +169,7 @@ A radar-paraméterek (0x5101–0x5106, 0x5116–0x511B, TRITH) írása után 3 m
 ```
 mkdir SDK_z && unzip tools/SDK_z.zip -d SDK_z
 tar xjf tools/linux/tc32_gcc_v2.0.tar.bz2 -C tools/linux
-./make_bed.sh        # -> bin/ZG204ZM_BED_v0141.bin
+./make_bed.sh        # -> bin/ZG204ZM_BED_v0159.bin
 ```
 
 ## Flashelés

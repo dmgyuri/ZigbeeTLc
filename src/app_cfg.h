@@ -296,7 +296,8 @@ typedef enum{
 	NV_ITEM_APP_ILLUMI_CFG,
 	NV_ITEM_APP_TRIGGER_UI_CFG,
 	NV_ITEM_APP_ONOFF_CFG,
-	NV_ITEM_APP_DHUM_CFG
+	NV_ITEM_APP_DHUM_CFG,
+	NV_ITEM_APP_BED_MODE	// bed build: BED_MODE_*, chosen while joining (kept by a new firmware build)
 } nv_item_app_t;
 
 /**********************************************************************

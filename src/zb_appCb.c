@@ -19,6 +19,9 @@
 #include "app_ui.h"
 #include "lcd.h"
 #include "reporting.h"
+#if USE_BED_LOGIC
+#include "bed_logic.h"
+#endif
 
 #ifdef ZCL_OTA
 extern ota_ctx_t g_otaCtx;
@@ -81,6 +84,11 @@ ota_callBack_t sensorDevice_otaCb =
 #ifdef PAIRING_WINDOW_SEC
 /* Pairing window: after a factory reset (long press) or a first start the LED blinks and the
  * device stays awake, steering every few seconds, until it joins or the window ends. */
+#ifdef PAIRING_CHOICE_MS
+#define PAIRING_FIRST_MS	PAIRING_CHOICE_MS
+#else
+#define PAIRING_FIRST_MS	100
+#endif
 static ev_timer_event_t *timerPairEvt;
 u8 app_pairing;
 
@@ -103,6 +111,9 @@ static s32 app_pairingTimeoutCb(void *arg) {
 
 static void app_pairingStart(void) {
 	app_pairing = 1;
+#if USE_BED_LOGIC
+	bed_pair_start();
+#endif
 	light_blink_stop();
 	light_blink_start(255, 250, 250);	// fast blink, stopped by app_pairingStop()
 	if(timerPairEvt)
@@ -119,8 +130,18 @@ void app_pairingRestart(void) {
 	g_sensorAppCtx.rejoin_cnt = 0;
 	if(g_sensorAppCtx.timerSteerEvt)
 		TL_ZB_TIMER_CANCEL(&g_sensorAppCtx.timerSteerEvt);
-	g_sensorAppCtx.timerSteerEvt = TL_ZB_TIMER_SCHEDULE(sensorDevice_bdbNetworkSteerStart, NULL, 100);
+	g_sensorAppCtx.timerSteerEvt = TL_ZB_TIMER_SCHEDULE(sensorDevice_bdbNetworkSteerStart, NULL, PAIRING_FIRST_MS);
 	app_pairingStart();
+}
+
+/* PRESENCE mode chosen (bed_logic.c): long flashes with short gaps, a waiting join starts now */
+void app_pairingChosen(void) {
+	light_blink_stop();
+	light_blink_start(255, 900, 100);
+	if(g_sensorAppCtx.timerSteerEvt) {
+		TL_ZB_TIMER_CANCEL(&g_sensorAppCtx.timerSteerEvt);
+		g_sensorAppCtx.timerSteerEvt = TL_ZB_TIMER_SCHEDULE(sensorDevice_bdbNetworkSteerStart, NULL, 100);
+	}
 }
 #endif
 
@@ -302,6 +323,9 @@ void zb_bdbInitCb(u8 status, u8 joinedNetwork){
 			do {
 				jitter = zb_random() % 0x0fff;
 			}while(jitter == 0);
+#ifdef PAIRING_CHOICE_MS
+			jitter = PAIRING_CHOICE_MS;	// time to choose the mode with the button
+#endif
 
 			if(g_sensorAppCtx.timerSteerEvt){
 				TL_ZB_TIMER_CANCEL(&g_sensorAppCtx.timerSteerEvt);
@@ -430,12 +454,17 @@ void zb_bdbCommissioningCb(u8 status, void *arg){
 			rj_tcRejoin = 0;
 #endif
 			app_saveNwkChannel();
+#if USE_BED_LOGIC
+			bed_joined();
+#endif
 #ifdef PAIRING_WINDOW_SEC
 			if(app_pairing)
 				app_pairingStop();
 #endif
 #if USE_BLINK_LED
-#ifdef PAIRING_WINDOW_SEC
+#if USE_BED_LOGIC
+			light_blink_start(zcl_occupAttr.dev_mode == BED_MODE_PRESENCE ? 4 : 2, 500, 500);	// joined: 2 slow blinks BED, 4 PRESENCE
+#elif defined(PAIRING_WINDOW_SEC)
 			light_blink_start(2, 500, 500);	// joined: 2 slow blinks
 #else
 			light_blink_start(10, 500, 500);
