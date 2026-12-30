@@ -210,11 +210,26 @@ inline void sensorDevice_rejoin_faillure_timer_set(void) {
 	g_sensorAppCtx.timerSteerEvt = TL_ZB_TIMER_SCHEDULE(sensorDevice_bdbNetworkSteerStart, NULL, period);
 }
 
-/* Rejoin period, ms. The full channel mask is scanned on every 4th attempt. */
+/* Rejoin period, ms. The full channel mask is scanned on every 4th attempt (bed build: 4th, then every 12th). */
 static const u32 rejoinBackoffTbl[] = {
+#if USE_BED_LOGIC
+	30*1000, 60*1000, 2*60*1000, 5*60*1000	// v0161: at most 5 min, a bed state must not wait 30 min
+#else
 	30*1000, 60*1000, 2*60*1000, 5*60*1000, 10*60*1000, 20*60*1000, 30*60*1000
+#endif
 };
 #define REJOIN_BACKOFF_STEPS	(sizeof(rejoinBackoffTbl)/sizeof(rejoinBackoffTbl[0]))
+
+#if USE_BED_LOGIC
+#define REJOIN_FULL_SCAN()	(rj_step % 12 == 3)	// ~hourly: a full scan costs the most
+#define REJOIN_STEP_WRAP	0xf0	// multiple of 12 and of 4
+#define REJOIN_HINT_GAP_MS	(2*60*1000)	// min. time from the last attempt to one started by a new bed state
+static u32 rj_period;	// current wait of timerRejoinBackoffEvt, ms
+static bool rj_hint;	// next attempt comes from a new bed state: secured (an unsecured one is mostly denied)
+#else
+#define REJOIN_FULL_SCAN()	((rj_step & 3) == 3)
+#define REJOIN_STEP_WRAP	0xfc
+#endif
 
 static u8 rj_step;
 static u8 rj_chan; // network channel, 0 - unknown
@@ -235,7 +250,7 @@ static void app_saveNwkChannel(void) {
 }
 
 static u32 app_rejoinChannelMask(void) {
-	if(rj_chan && (rj_step & 3) != 3)
+	if(rj_chan && !REJOIN_FULL_SCAN())
 		return 1UL << rj_chan;
 	return zb_apsChannelMaskGet();
 }
@@ -261,6 +276,11 @@ static s32 sensorDevice_rejoinBackoff(void *arg){
 
 #if !USE_BLE
     bool secure = !rj_tcRejoin && (rj_step & 3) != 1;
+#if USE_BED_LOGIC
+    if(rj_hint && !rj_tcRejoin)
+    	secure = 1;
+    rj_hint = 0;
+#endif
     rj_tcRejoin = 0;
     sws_printf("rejoinBackoff(%d,%d)\n", secure, rj_step);
     zb_rejoinSecModeSet(secure ? REJOIN_SECURITY : REJOIN_INSECURITY);
@@ -271,14 +291,46 @@ static s32 sensorDevice_rejoinBackoff(void *arg){
     zb_rejoinReq(app_rejoinChannelMask(), g_bdbAttrs.scanDuration);
 
     if(++rj_step == 0)
-    	rj_step = 0xfc;
-    return rejoinBackoffTbl[(rj_step < REJOIN_BACKOFF_STEPS) ? rj_step : (REJOIN_BACKOFF_STEPS - 1)];
+    	rj_step = REJOIN_STEP_WRAP;
+    u32 period = rejoinBackoffTbl[(rj_step < REJOIN_BACKOFF_STEPS) ? rj_step : (REJOIN_BACKOFF_STEPS - 1)];
+#if USE_BED_LOGIC
+    rj_period = period;
+#endif
+    return period;
 }
 
 static void app_rejoinSchedule(u32 first_ms) {
-	if(!g_sensorAppCtx.timerRejoinBackoffEvt)
+	if(!g_sensorAppCtx.timerRejoinBackoffEvt) {
+#if USE_BED_LOGIC
+		rj_period = first_ms;
+#endif
 		g_sensorAppCtx.timerRejoinBackoffEvt = TL_ZB_TIMER_SCHEDULE(sensorDevice_rejoinBackoff, NULL, first_ms);
+	}
 }
+
+#if USE_BED_LOGIC
+/* A new bed state while the network is lost: the next attempt comes now, but not sooner than
+ * REJOIN_HINT_GAP_MS after the previous one. The step is kept, so full scans still get their turn. */
+void app_rejoinHint(void) {
+	ev_timer_event_t *t = g_sensorAppCtx.timerRejoinBackoffEvt;
+	if(!g_sensorAppCtx.linkDown || zb_isDeviceFactoryNew())
+		return;
+	u32 ms = 100;
+	rj_hint = 1;
+	if(t) {
+		u32 elapsed = (rj_period > t->timeout) ? rj_period - t->timeout : 0;
+		if(elapsed < REJOIN_HINT_GAP_MS)
+			ms = REJOIN_HINT_GAP_MS - elapsed;
+		if(t->timeout <= ms)
+			return;	// due soon anyway
+		TL_ZB_TIMER_CANCEL(&g_sensorAppCtx.timerRejoinBackoffEvt);
+		app_rejoinSchedule(ms);
+		rj_period = elapsed + ms;	// still counted from the last attempt
+		return;
+	}
+	app_rejoinSchedule(ms);
+}
+#endif
 
 void app_rejoinNow(void) {
 	rj_step = 0;
@@ -543,6 +595,10 @@ void zb_bdbCommissioningCb(u8 status, void *arg){
 		case BDB_COMMISSION_STA_NO_SCAN_RESPONSE:
 		case BDB_COMMISSION_STA_PARENT_LOST:
 			sws_puts("BDB: no scan response or parent lost\n");
+#if USE_BED_LOGIC
+			if(!g_sensorAppCtx.linkDown && !zb_isDeviceFactoryNew())
+				zcl_occupAttr.link_losses++;	// 0x513E
+#endif
 #if	USE_BLE
 			g_dualModeInfo.bleStart = 1;
 #endif

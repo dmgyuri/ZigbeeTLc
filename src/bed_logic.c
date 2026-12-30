@@ -229,6 +229,16 @@ static s32 state_retry_cb(void *arg) {
 static void state_send_new(void) {
 	s_state_backoff = STATE_RETRY_MS;
 	state_send();
+	app_rejoinHint();	// network lost: try to rejoin now
+}
+
+/* Network (back): a state that could not be delivered goes out in 2 s, not after the rest of the backoff */
+static void state_joined(void) {
+	if(!s_state_pending)
+		return;
+	s_state_backoff = STATE_RETRY_MS / 2;	// doubled by state_retry_cb()
+	timer_cancel(&s_state_retry_timer);
+	s_state_retry_timer = TL_ZB_TIMER_SCHEDULE(state_retry_cb, NULL, 2000);
 }
 
 /* APS data confirm of endpoint 1 (zcl_appCb.c): both bed state frames acknowledged -> done */
@@ -987,11 +997,12 @@ static void bed_pair_task(void) {
 	}
 }
 
-/* Joined (also a rejoin: nothing to do then) */
+/* Joined (also a rejoin) */
 void bed_joined(void) {
 	if(app_pairing && s_sel.n == 1)
 		sel_mode(BED_MODE_BED);	// joined while waiting for a second press
 	rc2417_release();
+	state_joined();
 }
 
 /* Button pressed (app_ui.c): 3 short presses within ~0.8 s of each other start the calibration */
@@ -1358,9 +1369,9 @@ static const u16 cfg_frame3[] = { 0x511C, 0x511D, 0x511E, 0x511F, 0x5120, 0x5129
 	0x5136,
 #endif
 #elif RADAR_PWR_FET
-	0x513C, 0x513A, 0x513B,
+	0x513C, 0x513E, 0x513A, 0x513B,
 #else
-	0x513C,
+	0x513C, 0x513E,
 #endif
 	0 };
 #if RADAR_STRESS_TEST
