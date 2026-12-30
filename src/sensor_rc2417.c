@@ -599,7 +599,7 @@ u8 rc2417_listen_start(void) {
 	return 1;
 }
 
-/* Preventive restart (no normal bed cycle for 24 h, or OUT high for 12 h): power-cycle and full configuration */
+/* Preventive restart (no normal bed cycle for 24 h, or OUT high for 8 h): power-cycle and full configuration */
 u8 rc2417_fet_restart(void) {
 	if(s_hold || s_cal || s_cfg.state != CFG_IDLE || s_run_wait || s_listen)
 		return 0;

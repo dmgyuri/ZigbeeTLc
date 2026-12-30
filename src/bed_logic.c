@@ -271,15 +271,15 @@ void bed_aps_cnf(u16 cluster, u8 status) {
 /* FET build: every 10 min a tick; every 30 min the radar's serial line is listened to for 6 s (nothing
  * sent); after 24 h without a normal bed cycle (IN_BED for >= 1 h, then OFF_BED) the radar is restarted
  * by a power-cycle. A working radar in normal use sees such a cycle every day: no restart, no battery.
- * v0162 (user 2026-12-30: a silently hung radar kept IN_BED): also after radar OUT stayed high for 12 h
- * without any change, and again every 12 h; every OUT change (also a dropout that IN_BED tolerates) starts
- * the 12 h again, it shows that the radar works. The state is kept: OUT is ignored until RADAR_SETTLE_MS after the configuration, then a
+ * v0162 (user 2026-12-30: a silently hung radar kept IN_BED): also after radar OUT stayed high for 8 h
+ * (v0162: 12 h) without any change, and again every 8 h; every OUT change (also a dropout that IN_BED tolerates) starts
+ * the 8 h again, it shows that the radar works. The state is kept: OUT is ignored until RADAR_SETTLE_MS after the configuration, then a
  * sleeper is seen again, or OUT low goes the normal way to OFF_BED (leave time, check, verification). */
 #define FET_TICK_MS			(10 * 60 * 1000)
 #define FET_LISTEN_TICKS	3		// 30 min
 #define FET_INBED_TICKS		6		// 1 h
 #define FET_DAILY_TICKS		144		// 24 h
-#define FET_STUCK_TICKS		73		// 12 h (+ up to 10 min: OUT rises between two ticks)
+#define FET_STUCK_TICKS		49		// 8 h (+ up to 10 min: OUT rises between two ticks)
 static u16 s_fet_now, s_fet_in_start, s_fet_nocycle;
 static u16 s_fet_out_ref;	// last change of radar OUT, or last configuration
 static u8 s_verify;			// (defined below: verification running)
