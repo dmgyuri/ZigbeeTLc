@@ -270,21 +270,37 @@ void bed_aps_cnf(u16 cluster, u8 status) {
 #if RADAR_PWR_FET && !RADAR_STRESS_TEST
 /* FET build: every 10 min a tick; every 30 min the radar's serial line is listened to for 6 s (nothing
  * sent); after 24 h without a normal bed cycle (IN_BED for >= 1 h, then OFF_BED) the radar is restarted
- * by a power-cycle. A working radar in normal use sees such a cycle every day: no restart, no battery. */
+ * by a power-cycle. A working radar in normal use sees such a cycle every day: no restart, no battery.
+ * v0162 (user 2026-12-30: a silently hung radar kept IN_BED): also after radar OUT stayed high for 12 h
+ * without any change, and again every 12 h; every OUT change (also a dropout that IN_BED tolerates) starts
+ * the 12 h again, it shows that the radar works. The state is kept: OUT is ignored until RADAR_SETTLE_MS after the configuration, then a
+ * sleeper is seen again, or OUT low goes the normal way to OFF_BED (leave time, check, verification). */
 #define FET_TICK_MS			(10 * 60 * 1000)
 #define FET_LISTEN_TICKS	3		// 30 min
 #define FET_INBED_TICKS		6		// 1 h
 #define FET_DAILY_TICKS		144		// 24 h
+#define FET_STUCK_TICKS		73		// 12 h (+ up to 10 min: OUT rises between two ticks)
 static u16 s_fet_now, s_fet_in_start, s_fet_nocycle;
+static u16 s_fet_out_ref;	// last change of radar OUT, or last configuration
+static u8 s_verify;			// (defined below: verification running)
 static s32 fet_timer_cb(void *arg) {
 	s_fet_now++;
-	if(s_fet_now % FET_LISTEN_TICKS == 0)
-		rc2417_listen_start();
-	if(++s_fet_nocycle >= FET_DAILY_TICKS && rc2417_fet_restart()) {	// (refused during a calibration)
+	s_fet_nocycle++;
+	u8 stuck = s_last_out && (u16)(s_fet_now - s_fet_out_ref) >= FET_STUCK_TICKS;
+	/* not during a check or verification (they read OUT), refused during a calibration: next tick then */
+	if((stuck || s_fet_nocycle >= FET_DAILY_TICKS) && zcl_occupAttr.radar_en
+		&& s_meas == MEAS_IDLE && !s_verify && rc2417_fet_restart()) {
 		s_fet_nocycle = 0;
-		zcl_occupAttr.radar_daily++;
-		bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x513B);
-	}
+		s_fet_out_ref = s_fet_now;
+		if(stuck) {
+			zcl_occupAttr.radar_stuck++;
+			bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x513F);
+		} else {
+			zcl_occupAttr.radar_daily++;
+			bed_send_attr(ZCL_CLUSTER_MS_OCCUPANCY_SENSING, 0x513B);
+		}
+	} else if(s_fet_now % FET_LISTEN_TICKS == 0)
+		rc2417_listen_start();
 	return 0;
 }
 static void fet_start(void) {
@@ -510,8 +526,8 @@ static void meas_start(void) {
 static void meas_task(void) {
 	switch(s_meas) {
 	case MEAS_CFG:
-		if(rc2417_busy())
-			break;
+		if(rc2417_busy() || s_settle_timer)
+			break;	// (just configured: a sleeper is not seen at once)
 		if(!rc2417_is_powered()) {	// radar disabled meanwhile
 			meas_finish(2);
 			break;
@@ -1070,6 +1086,9 @@ void task_pir(void) {
 		s_cfg_was_running = 1;	// radar being configured: its OUT is not valid yet
 	else if(s_cfg_was_running) {	// commands over: OUT valid again after RADAR_SETTLE_MS (MCU may sleep)
 		s_cfg_was_running = 0;
+#if RADAR_PWR_FET && !RADAR_STRESS_TEST
+		s_fet_out_ref = s_fet_now;
+#endif
 		timer_cancel(&s_settle_timer);
 		s_settle_timer = TL_ZB_TIMER_SCHEDULE(settle_timer_cb, NULL, RADAR_SETTLE_MS);
 	}
@@ -1088,6 +1107,10 @@ void task_pir(void) {
 	u8 out = rc2417_read_out();
 	if(rc2417_cfg_running() || s_settle_timer)
 		out = s_last_out;	// configuration or "AT" check (and RADAR_SETTLE_MS after): OUT not valid
+#if RADAR_PWR_FET && !RADAR_STRESS_TEST
+	if(out != s_last_out)
+		s_fet_out_ref = s_fet_now;	// the radar works
+#endif
 	if(s_verify)
 		;	// verification: verify_timer_cb samples OUT
 	else if(s_last_out && !out && s_in_bed && s_meas == MEAS_IDLE && !s_quiet_timer && !s_leave_timer) {
@@ -1360,7 +1383,11 @@ static void stress_start(void) {
  * sees them without a Read (a sleepy end device answers a Read only if it polls within the
  * parent's buffer time). Sent ~1 s after the last write to 0x0406 and 2 s after a button press.
  */
-static const u16 cfg_frame1[] = { 0x5101, 0x5102, 0x5107, 0x5108, 0x5116, 0x5117, 0x5118, 0x5119, 0x511A, 0x5124, 0x5125, 0x512E, 0x512F, 0 };
+static const u16 cfg_frame1[] = { 0x5101, 0x5102, 0x5107, 0x5108, 0x5116, 0x5117, 0x5118, 0x5119, 0x511A, 0x5124, 0x5125, 0x512E, 0x512F,
+#if RADAR_PWR_FET && !RADAR_STRESS_TEST
+	0x513F,
+#endif
+	0 };
 static const u16 cfg_frame2[] = { 0x513D, 0x5103, 0x5104, ZCL_ATTRID_PIR_OCCU2UNOCCU_DELAY, 0x5110, 0x5111, 0x5112, 0x5113, 0x5114, 0x5115, 0x5127, 0x5128, 0 };
 static const u16 cfg_frame3[] = { 0x511C, 0x511D, 0x511E, 0x511F, 0x5120, 0x5129, 0x512A, 0x512B, 0x512C, 0x512D,
 #if RADAR_STRESS_TEST

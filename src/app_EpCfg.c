@@ -683,6 +683,7 @@ const zclAttrInfo_t occupancy_attrTbl[] = {
 #if RADAR_PWR_FET && !RADAR_STRESS_TEST
 	{ 0x513A,                          ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.radar_pc_count},
 	{ 0x513B,                          ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.radar_daily},
+	{ 0x513F,                          ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.radar_stuck},
 #endif
 #if RADAR_STRESS_TEST
 	{ 0x5130,                          ZCL_DATA_TYPE_UINT32,  ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.stress_cycles},

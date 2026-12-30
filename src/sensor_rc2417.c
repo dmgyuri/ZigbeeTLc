@@ -527,8 +527,13 @@ static void cfg_start(u8 restart) {
 		rc2417_uart_deinit();
 		rc2417_power_off_hw();
 #if RADAR_PWR_FET
+#if !RADAR_STRESS_TEST
+		// v0162: 3 s (user 2026-12-30: 3 s off freed a radar stuck in IN_BED), then 6 s, 10 s
+		cfg_wait(CFG_OFF_WAIT, s_cfg.tries == 0 ? 3000 : (s_cfg.tries == 1 ? 6000 : 10000));
+#else
 		// growing off time: x1, x3, x10 for the 1st, 2nd, 3rd try
 		cfg_wait(CFG_OFF_WAIT, (u32)rc2417_off_ms * (s_cfg.tries == 0 ? 1 : (s_cfg.tries == 1 ? 3 : 10)));
+#endif
 #else
 		cfg_wait(CFG_OFF_WAIT, 300);
 #endif
@@ -594,7 +599,7 @@ u8 rc2417_listen_start(void) {
 	return 1;
 }
 
-/* Preventive restart (no normal bed cycle for 24 h): power-cycle and full configuration */
+/* Preventive restart (no normal bed cycle for 24 h, or OUT high for 12 h): power-cycle and full configuration */
 u8 rc2417_fet_restart(void) {
 	if(s_hold || s_cal || s_cfg.state != CFG_IDLE || s_run_wait || s_listen)
 		return 0;

@@ -233,6 +233,7 @@ typedef struct {
 #if RADAR_PWR_FET && !RADAR_STRESS_TEST
 	u16 radar_pc_count;	// FET build: radar power-cycles for a fault (after a configuration or the listen check)
 	u16 radar_daily;	// FET build: preventive restarts (24 h without a normal bed cycle)
+	u16 radar_stuck;	// FET build: preventive restarts after OUT stayed high for 12 h (0x513F)
 #endif
 	u16 link_losses;	// network lost since power-on (0x513E, read only, not saved)
 	u16 state_resends;	// bed state frames sent again for a missing APS ack (0x513C, read only, not saved)
