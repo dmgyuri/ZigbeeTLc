@@ -52,8 +52,27 @@ Elem behelyezése után a LED az elemfeszültséget villogja: 3,2 V vagy több =
 ## Gomb és párosítás
 
 - Rövid gombnyomás: az Occupancy (0x0406/0x0000) mindig elmegy, Tasmota-beállítás nélkül is (ha nincs bind, a koordinátornak), az akkumulátor-adatokkal együtt.
-- Hosszú nyomás (kb. 7 mp) vagy első indítás programozás után: gyári alaphelyzet, majd 40 mp párosítási ablak. Ezalatt a LED gyorsan villog, az eszköz nem alszik el, és 3 mp-enként újrapróbálja a csatlakozást. Sikeres join után 2 lassú villanás. Ha a 40 mp sikertelenül letelik, a LED kialszik, a csatlakozás leáll, az eszköz alszik.
-- Párosítatlan eszközön rövid gombnyomás: új 40 mp-es párosítási ablak.
+- Hosszú nyomás (kb. 7 mp) vagy első indítás programozás után: gyári alaphelyzet, majd 46 mp párosítási ablak (az első 6 mp a módválasztásé, lásd PRESENCE üzemmód). Ezalatt a LED villog, az eszköz nem alszik el, és 3 mp-enként újrapróbálja a csatlakozást. Sikeres join után 1 lassú villanás (BED) vagy 2 (PRESENCE). Ha a 46 mp sikertelenül letelik, a villogás megszűnik, a csatlakozás leáll, az eszköz alszik. Ilyenkor (és ha egy párosított eszköz elvesztette a hálózatot) kb. 15 mp-enként egy nagyon rövid felvillanás marad.
+- Párosítatlan eszközön rövid gombnyomás: új 46 mp-es párosítási ablak.
+
+## PRESENCE üzemmód (v0159-től, gombkezelés: v0160)
+
+Ugyanaz a firmware ágyérzékelőként (BED) vagy szobai jelenlétérzékelőként (PRESENCE) is működik. A módot a párosításkor kell kiválasztani:
+
+1. Indítsd a párosítást (hosszú gombnyomás kb. 7 mp-ig, majd engedd el), és várd meg a villogást. A LED az aktuális módot mutatja: gyors villogás = BED, hosszú felvillanások (0,9 mp be, 0,1 mp ki) = PRESENCE.
+2. Az első 6 mp-ben: **1 rövid nyomás = BED**, **2 rövid nyomás = PRESENCE** (legfeljebb 2 mp szünettel), nincs nyomás = marad az eddigi mód (új eszközön BED). A LED átvált a választott módra, és a csatlakozás indul; nyomás nélkül 6 mp után. Egy nyomásnál 2 mp-ig vár az esetleges másodikra.
+3. Sikeres join: 1 lassú villanás = BED, 2 = PRESENCE.
+
+- Az ablak 46 mp (6 mp választás + 40 mp csatlakozás). A választás 6 mp után is hat, amíg az eszköz nem csatlakozott. Ha a párosítási ablakot rövid gombnyomás nyitotta meg, az a nyomás nem számít bele.
+- A választott mód azonnal elmentődik, és új join, elemcsere, újracsatlakozás és új firmware után is megmarad. Csak a teljes gyári visszaállítás (15 mp-es nyomás) állítja BED-re. Módváltáskor a beállítások az új mód alapértékeire állnak.
+- Modellnév (Basic 0x0005): `ZG-204ZM-bed` vagy `ZG-204ZM-presence`. A bed.zb ezért PRESENCE módban nem érvényes: az Occupancy eredeti nevén látszik. Kapcsold ki a Tasmota automatikus nullázását: `ZbOccupancy <eszköz>,0`.
+- Jelentés: Occupancy (0x0406/0x0000), Illuminance (0x0400) és Power (0x0006, ugyanaz az állapot), ugyanúgy nyugtázva és újraküldve, mint BED módban.
+- Belépés: 60 mp jelenlét után (20 mp-nél rövidebb kiesés nem szakítja meg). Kilépés: kb. 60 mp (kb. 10 mp radartartás + 45 mp + 3 mp ellenőrzés). A kilépés utáni 15 percben (0x5128) az újra megjelenő jelenlét pár mp alatt jelez.
+- Csak a radar dönt, a PIR-t ez a mód nem használja (a PIR-élek újraindítanák a belépési időt, így egy mozgó ember sosem számítana jelenlétnek).
+- Hatótáv: az 1. (0–2 m) és a 2. (2–5 m) radarzóna él, a 3. (5–10 m) nem. Eltérő alapértékek: 0x5103 = 10, 0x5104 = 6 (kisebb = érzékenyebb), 0x5127 = 45, 0x5113 = 0, 0x5129 = 0. A 2. zóna értékei a radar leírásából valók, hardveren még nem ellenőrzöttek.
+- A 3 gombnyomásos kalibráció PRESENCE módban ki van kapcsolva (ágyhoz való, csak az 1. zónát állítja).
+- 0x513D (uint8, csak olvasható): 0 = BED, 1 = PRESENCE; a gombnyomásos jelentésben, a 0x5103 és 0x5104 értékkel együtt.
+- Mindkét módban új: párosítatlan eszköz a radart csak a sikeres join után konfigurálja (egyszer, a választott módhoz).
 
 ## Zigbee attribútumok (Occupancy Sensing cluster 0x0406, endpoint 1)
 
@@ -116,7 +135,13 @@ Build: `make_bed_stress.sh`. 30 mp-enként elküld egy AT-sorozatot a radarnak; 
 
 **v0156 (FET: v0157) – ágyállapot kézbesítése:** az Occupancy és On/Off keret addig megy újra, amíg MINDKETTŐRE meg nem jön a koordinátor APS-nyugtája, korlát nélkül: 15 mp, 30 mp, 60 mp … legfeljebb 5 percenként, akkor is, ha épp nincs hálózat (újracsatlakozás után megy), vagy ha egy keretre semmilyen visszajelzés nem jött. Újabb állapot a régit váltja. (v0143–v0155: legfeljebb 8 újraküldés, ~2 perc, és hálózat nélkül el sem ment.) 0x513C (uint16) = hányszor kellett újraküldeni (gombnyomásos jelentésben, elemcserekor nullázódik).
 
+**v0161 – gyorsabb visszacsatlakozás hálózatvesztés után:** a próbák 0; 0,5; 1,5; 3,5; 8,5 percnél, utána 5 percenként jönnek (eddig 30 percre ritkultak). Új ágyállapot soron kívüli próbát indít, de legkorábban 2 perccel az előző után. Visszacsatlakozás után a még nem nyugtázott állapot 2 mp múlva megy. Minden csatornát a 4., majd minden 12. próba néz végig (kb. óránként). 0x513E (uint16, csak olvasható) = hányszor veszett el a hálózat bekapcsolás óta (gombnyomásos jelentésben, elemcserekor nullázódik).
+
 **FET-es v0156:** (1) 30 percenként 6 mp-ig hallgatja a radar soros vonalát (nem küld semmit); mérés közben a radar nem ír semmit, ha mégis (pl. ismételt „RUN”), lefagyott → áramtalanítás és konfigurálás. (2) Ha 24 órán át nem volt normál ágyciklus (legalább 1 óra IN_BED, utána OFF_BED), megelőző újraindítás (áramtalanítás + konfigurálás); ha volt ilyen ciklus, nincs újraindítás. 0x513A (uint16) = hibából adódó áramtalanítások száma (konfigurálás után vagy a hallgatás miatt), 0x513B (uint16) = megelőző újraindítások száma; mindkettő a gombnyomásos jelentésben, elemcserekor nullázódik. Beállítás írásakor a FET-es firmware is áramtalanítja és újrakonfigurálja a radart. Gate felhúzó: 4,7–10 MΩ javasolt (1 MΩ-on alvás közben ~3 µA folyik a belső lehúzón át).
+
+**FET-es v0162–v0163:** a radar áramtalanítása 3 mp (ha nem segít: 6, majd 10 mp; eddig 1, 3, 10). Új: ha a radar kimenete (OUT) 8 órán át (v0162: 12 óra) változatlanul foglaltat jelez (a 10 perces ütem miatt legfeljebb 8 óra 10 percnél), áramtalanítás + konfigurálás, és ha továbbra is változatlan, 8 óránként újra. Az OUT bármilyen változása, az IN_BED-et nem érintő rövid kiesés is, újraindítja a 8 órát, mert azt mutatja, hogy a radar működik. A 24 órás szabály marad. Az újraindítás alatt és utána 8 mp-ig a radar jelét nem veszi figyelembe, az állapot marad; ha az ágy valóban üres, a szokásos úton (0x5127 várakozás, ellenőrzés, 0x5129 ellenőrző idő) kb. 3 perc múlva OFF_BED lesz. PRESENCE módban is érvényes. 0x513F (uint16) = ilyen (8 órás) újraindítások száma, a gombnyomásos jelentésben, elemcserekor nullázódik.
+
+**FET-es v0164:** ugyanez az újraindítás akkor is, ha a radar kimenete 18 órán át (legfeljebb 18 óra 10 perc) változatlanul szabadot jelez (OFF_BED-ben ragadt radar), utána 18 óránként újra. Az OUT bármilyen változása ezt is újraindítja. A 0x513F a 8 és a 18 órás újraindításokat együtt számolja.
 
 **FET-es stresszteszt** (`make_bed_stress_fet.sh`, `ZG204ZM_BED_STRESS_FET_*.bin`, csak a hardver-módosítással!): P-FET a radar tápjának pozitív ágában, gate a 22-es lábon (PC2), alacsony = radar be. A gate felhúzó ellenállása legyen ≥ 1 MΩ (100 kΩ nem jó: alvás közben a belső 100 kΩ-os lehúzó tartja alacsonyan a gate-et, a kettő együtt félútra húzná). 12-es mód (`"0406/5132%20":12`): 30 mp-enként „AT”, hiányzó RUN esetén AT+RESET (mint a 10-es); ha a radar megsüketül vagy az AT+RESET sem hozza vissza, áramtalanítja a radart 0x5136 ms-ig (uint16, alap 1000, nem mentődik: elemcsere után újra kell írni, `"0406/5136%21":3000`), majd teljes konfiguráció (legfeljebb 3-szor), és a teszt folytatódik. Kikapcsolt radarnál a TX/RX lábakon nincs felhúzás (ne táplálja a radart az I/O lábakon át). 0x5137 = hibák száma, 0x5138 = ebből hányat javított az áramtalanítás; ha egyik sem segít, a teszt leáll (villogás). v0158-tól: bekapcsolás után az első parancs csak akkor megy, ha a radar indulási kiírása véget ért (300 ms csend, legalább 1,5 mp, legfeljebb 5 mp a bekapcsolástól); a próbák kikapcsolási ideje nő: 5136 × 1, × 3, × 10. 0x5139 (uint32) = hibánként egy számjegy: hányadik próba javította (1–3), 0 = egyik sem; pl. 120 = 1. hiba az 1., 2. hiba a 2. próbára javult, a 3. nem.
 Minden parancsnál OK-ra vár (max 600 ms, 3 próba; STOP/ERR után 6), a sorozat végén a RUN-ra (max 8 s). Ha a sorozat első „AT”-jére nem jön OK/STOP/ERR (néma vagy csak RUN-t ismétel), a teszt leáll, nem éleszt, a LED 10 mp-enként felvillan. 0x5130 = elküldött sorozatok, 0x5131 = hány mp-cel az indulás után akadt el, 0x5133 = a radartól kapott utolsó 32 karakter (| = sorvég; fagyáskor és gombnyomás utáni riportban is). Az AT-ellenőrzés és a helyreállítás ki van kapcsolva.
@@ -150,7 +175,7 @@ A radar-paraméterek (0x5101–0x5106, 0x5116–0x511B, TRITH) írása után 3 m
 ```
 mkdir SDK_z && unzip tools/SDK_z.zip -d SDK_z
 tar xjf tools/linux/tc32_gcc_v2.0.tar.bz2 -C tools/linux
-./make_bed.sh        # -> bin/ZG204ZM_BED_v0141.bin
+./make_bed.sh        # -> bin/ZG204ZM_BED_v0161.bin
 ```
 
 ## Flashelés

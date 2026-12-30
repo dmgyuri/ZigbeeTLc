@@ -19,6 +19,9 @@
 #include "app_ui.h"
 #include "lcd.h"
 #include "reporting.h"
+#if USE_BED_LOGIC
+#include "bed_logic.h"
+#endif
 
 #ifdef ZCL_OTA
 extern ota_ctx_t g_otaCtx;
@@ -81,6 +84,11 @@ ota_callBack_t sensorDevice_otaCb =
 #ifdef PAIRING_WINDOW_SEC
 /* Pairing window: after a factory reset (long press) or a first start the LED blinks and the
  * device stays awake, steering every few seconds, until it joins or the window ends. */
+#ifdef PAIRING_CHOICE_MS
+#define PAIRING_FIRST_MS	PAIRING_CHOICE_MS
+#else
+#define PAIRING_FIRST_MS	100
+#endif
 static ev_timer_event_t *timerPairEvt;
 u8 app_pairing;
 
@@ -101,10 +109,27 @@ static s32 app_pairingTimeoutCb(void *arg) {
 	return -1;
 }
 
+#if USE_BED_LOGIC
+/* Shows the current mode: fast blinking = BED, long flashes with short gaps = PRESENCE */
+static void pairing_blink(void) {
+	if(zcl_occupAttr.dev_mode == BED_MODE_PRESENCE)
+		light_blink_start(255, 900, 100);
+	else
+		light_blink_start(255, 250, 250);
+}
+#endif
+
 static void app_pairingStart(void) {
 	app_pairing = 1;
+#if USE_BED_LOGIC
+	bed_pair_start();
+#endif
 	light_blink_stop();
+#if USE_BED_LOGIC
+	pairing_blink();	// stopped by app_pairingStop()
+#else
 	light_blink_start(255, 250, 250);	// fast blink, stopped by app_pairingStop()
+#endif
 	if(timerPairEvt)
 		TL_ZB_TIMER_CANCEL(&timerPairEvt);
 	timerPairEvt = TL_ZB_TIMER_SCHEDULE(app_pairingTimeoutCb, NULL, PAIRING_WINDOW_SEC * 1000);
@@ -119,9 +144,21 @@ void app_pairingRestart(void) {
 	g_sensorAppCtx.rejoin_cnt = 0;
 	if(g_sensorAppCtx.timerSteerEvt)
 		TL_ZB_TIMER_CANCEL(&g_sensorAppCtx.timerSteerEvt);
-	g_sensorAppCtx.timerSteerEvt = TL_ZB_TIMER_SCHEDULE(sensorDevice_bdbNetworkSteerStart, NULL, 100);
+	g_sensorAppCtx.timerSteerEvt = TL_ZB_TIMER_SCHEDULE(sensorDevice_bdbNetworkSteerStart, NULL, PAIRING_FIRST_MS);
 	app_pairingStart();
 }
+
+#if USE_BED_LOGIC
+/* Mode chosen with the button (bed_logic.c): the LED shows it, a waiting join starts now */
+void app_pairingChosen(void) {
+	light_blink_stop();
+	pairing_blink();
+	if(g_sensorAppCtx.timerSteerEvt) {
+		TL_ZB_TIMER_CANCEL(&g_sensorAppCtx.timerSteerEvt);
+		g_sensorAppCtx.timerSteerEvt = TL_ZB_TIMER_SCHEDULE(sensorDevice_bdbNetworkSteerStart, NULL, 100);
+	}
+}
+#endif
 #endif
 
 s32 sensorDevice_bdbNetworkSteerStart(void *arg){
@@ -173,11 +210,26 @@ inline void sensorDevice_rejoin_faillure_timer_set(void) {
 	g_sensorAppCtx.timerSteerEvt = TL_ZB_TIMER_SCHEDULE(sensorDevice_bdbNetworkSteerStart, NULL, period);
 }
 
-/* Rejoin period, ms. The full channel mask is scanned on every 4th attempt. */
+/* Rejoin period, ms. The full channel mask is scanned on every 4th attempt (bed build: 4th, then every 12th). */
 static const u32 rejoinBackoffTbl[] = {
+#if USE_BED_LOGIC
+	30*1000, 60*1000, 2*60*1000, 5*60*1000	// v0161: at most 5 min, a bed state must not wait 30 min
+#else
 	30*1000, 60*1000, 2*60*1000, 5*60*1000, 10*60*1000, 20*60*1000, 30*60*1000
+#endif
 };
 #define REJOIN_BACKOFF_STEPS	(sizeof(rejoinBackoffTbl)/sizeof(rejoinBackoffTbl[0]))
+
+#if USE_BED_LOGIC
+#define REJOIN_FULL_SCAN()	(rj_step % 12 == 3)	// ~hourly: a full scan costs the most
+#define REJOIN_STEP_WRAP	0xf0	// multiple of 12 and of 4
+#define REJOIN_HINT_GAP_MS	(2*60*1000)	// min. time from the last attempt to one started by a new bed state
+static u32 rj_period;	// current wait of timerRejoinBackoffEvt, ms
+static bool rj_hint;	// next attempt comes from a new bed state: secured (an unsecured one is mostly denied)
+#else
+#define REJOIN_FULL_SCAN()	((rj_step & 3) == 3)
+#define REJOIN_STEP_WRAP	0xfc
+#endif
 
 static u8 rj_step;
 static u8 rj_chan; // network channel, 0 - unknown
@@ -198,7 +250,7 @@ static void app_saveNwkChannel(void) {
 }
 
 static u32 app_rejoinChannelMask(void) {
-	if(rj_chan && (rj_step & 3) != 3)
+	if(rj_chan && !REJOIN_FULL_SCAN())
 		return 1UL << rj_chan;
 	return zb_apsChannelMaskGet();
 }
@@ -224,6 +276,11 @@ static s32 sensorDevice_rejoinBackoff(void *arg){
 
 #if !USE_BLE
     bool secure = !rj_tcRejoin && (rj_step & 3) != 1;
+#if USE_BED_LOGIC
+    if(rj_hint && !rj_tcRejoin)
+    	secure = 1;
+    rj_hint = 0;
+#endif
     rj_tcRejoin = 0;
     sws_printf("rejoinBackoff(%d,%d)\n", secure, rj_step);
     zb_rejoinSecModeSet(secure ? REJOIN_SECURITY : REJOIN_INSECURITY);
@@ -234,14 +291,46 @@ static s32 sensorDevice_rejoinBackoff(void *arg){
     zb_rejoinReq(app_rejoinChannelMask(), g_bdbAttrs.scanDuration);
 
     if(++rj_step == 0)
-    	rj_step = 0xfc;
-    return rejoinBackoffTbl[(rj_step < REJOIN_BACKOFF_STEPS) ? rj_step : (REJOIN_BACKOFF_STEPS - 1)];
+    	rj_step = REJOIN_STEP_WRAP;
+    u32 period = rejoinBackoffTbl[(rj_step < REJOIN_BACKOFF_STEPS) ? rj_step : (REJOIN_BACKOFF_STEPS - 1)];
+#if USE_BED_LOGIC
+    rj_period = period;
+#endif
+    return period;
 }
 
 static void app_rejoinSchedule(u32 first_ms) {
-	if(!g_sensorAppCtx.timerRejoinBackoffEvt)
+	if(!g_sensorAppCtx.timerRejoinBackoffEvt) {
+#if USE_BED_LOGIC
+		rj_period = first_ms;
+#endif
 		g_sensorAppCtx.timerRejoinBackoffEvt = TL_ZB_TIMER_SCHEDULE(sensorDevice_rejoinBackoff, NULL, first_ms);
+	}
 }
+
+#if USE_BED_LOGIC
+/* A new bed state while the network is lost: the next attempt comes now, but not sooner than
+ * REJOIN_HINT_GAP_MS after the previous one. The step is kept, so full scans still get their turn. */
+void app_rejoinHint(void) {
+	ev_timer_event_t *t = g_sensorAppCtx.timerRejoinBackoffEvt;
+	if(!g_sensorAppCtx.linkDown || zb_isDeviceFactoryNew())
+		return;
+	u32 ms = 100;
+	rj_hint = 1;
+	if(t) {
+		u32 elapsed = (rj_period > t->timeout) ? rj_period - t->timeout : 0;
+		if(elapsed < REJOIN_HINT_GAP_MS)
+			ms = REJOIN_HINT_GAP_MS - elapsed;
+		if(t->timeout <= ms)
+			return;	// due soon anyway
+		TL_ZB_TIMER_CANCEL(&g_sensorAppCtx.timerRejoinBackoffEvt);
+		app_rejoinSchedule(ms);
+		rj_period = elapsed + ms;	// still counted from the last attempt
+		return;
+	}
+	app_rejoinSchedule(ms);
+}
+#endif
 
 void app_rejoinNow(void) {
 	rj_step = 0;
@@ -302,6 +391,9 @@ void zb_bdbInitCb(u8 status, u8 joinedNetwork){
 			do {
 				jitter = zb_random() % 0x0fff;
 			}while(jitter == 0);
+#ifdef PAIRING_CHOICE_MS
+			jitter = PAIRING_CHOICE_MS;	// time to choose the mode with the button
+#endif
 
 			if(g_sensorAppCtx.timerSteerEvt){
 				TL_ZB_TIMER_CANCEL(&g_sensorAppCtx.timerSteerEvt);
@@ -430,12 +522,17 @@ void zb_bdbCommissioningCb(u8 status, void *arg){
 			rj_tcRejoin = 0;
 #endif
 			app_saveNwkChannel();
+#if USE_BED_LOGIC
+			bed_joined();
+#endif
 #ifdef PAIRING_WINDOW_SEC
 			if(app_pairing)
 				app_pairingStop();
 #endif
 #if USE_BLINK_LED
-#ifdef PAIRING_WINDOW_SEC
+#if USE_BED_LOGIC
+			light_blink_start(zcl_occupAttr.dev_mode == BED_MODE_PRESENCE ? 2 : 1, 500, 500);	// joined: 1 slow blink BED, 2 PRESENCE
+#elif defined(PAIRING_WINDOW_SEC)
 			light_blink_start(2, 500, 500);	// joined: 2 slow blinks
 #else
 			light_blink_start(10, 500, 500);
@@ -498,6 +595,10 @@ void zb_bdbCommissioningCb(u8 status, void *arg){
 		case BDB_COMMISSION_STA_NO_SCAN_RESPONSE:
 		case BDB_COMMISSION_STA_PARENT_LOST:
 			sws_puts("BDB: no scan response or parent lost\n");
+#if USE_BED_LOGIC
+			if(!g_sensorAppCtx.linkDown && !zb_isDeviceFactoryNew())
+				zcl_occupAttr.link_losses++;	// 0x513E
+#endif
 #if	USE_BLE
 			g_dualModeInfo.bleStart = 1;
 #endif

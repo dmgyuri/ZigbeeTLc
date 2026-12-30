@@ -206,6 +206,7 @@ typedef struct {
 	u8 bed_settle;		// seconds after radar configuration before OUT counts
 	u8 bed_sample;		// seconds watching OUT
 	u8 bed_confirm;		// extra checks without presence before IN_BED -> OFF_BED
+	u8 dev_mode;		// BED_MODE_* (0x513D, read only; own NV item)
 	u8 bed_radar_only;	// 1: radar presence also starts the quiet timer (works without PIR)
 	u8 bed_debug;		// 1: report PIR and radar OUT levels too (not saved)
 	u16 radar_ftime;	// AT+FTIME (ms, radar period with presence)
@@ -232,7 +233,9 @@ typedef struct {
 #if RADAR_PWR_FET && !RADAR_STRESS_TEST
 	u16 radar_pc_count;	// FET build: radar power-cycles for a fault (after a configuration or the listen check)
 	u16 radar_daily;	// FET build: preventive restarts (24 h without a normal bed cycle)
+	u16 radar_stuck;	// FET build: preventive restarts after OUT stayed high for 8 h or low for 18 h (0x513F)
 #endif
+	u16 link_losses;	// network lost since power-on (0x513E, read only, not saved)
 	u16 state_resends;	// bed state frames sent again for a missing APS ack (0x513C, read only, not saved)
 	u8 radar_recover;	// recovery step that brought it back: 0 -, 1 AT+RESET, 2 BREAK, 3 configuration, 255 none
 #if RADAR_STRESS_TEST
@@ -300,6 +303,13 @@ typedef struct {
 } zcl_occupancy_save_t;
 
 extern zcl_occupancyAttr_t zcl_occupAttr;
+
+#if USE_BED_LOGIC
+#define BED_MODE_BED		0
+#define BED_MODE_PRESENCE	1
+void bed_mode_store(u8 mode);	// mode to NV, all settings = defaults of the mode
+void zcl_occupanceConfig_save(int init);
+#endif
 
 /**
  *  @brief  Defined for poll control cluster attributes
@@ -423,6 +433,7 @@ extern poll_ctrl_wrk_t poll_ctrl_wrk;
 
 void set_PollRate(void);
 void app_rejoinNow(void);
+void app_rejoinHint(void);	// bed build: new bed state while the network is lost
 void app_pollRateApply(void);
 void app_fastPollWindow(u32 ms);
 #ifdef ZCL_POLL_CTRL

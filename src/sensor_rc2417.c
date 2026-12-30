@@ -8,6 +8,9 @@
 #if USE_SENSOR_RC2417
 #include "app_main.h"
 #include "sensor_rc2417.h"
+#if USE_BED_LOGIC
+#include "zb_api.h"
+#endif
 
 _attribute_data_retention_ static u8 s_rc2417_powered = 0;
 
@@ -524,8 +527,13 @@ static void cfg_start(u8 restart) {
 		rc2417_uart_deinit();
 		rc2417_power_off_hw();
 #if RADAR_PWR_FET
+#if !RADAR_STRESS_TEST
+		// v0162: 3 s (user 2026-12-30: 3 s off freed a radar stuck in IN_BED), then 6 s, 10 s
+		cfg_wait(CFG_OFF_WAIT, s_cfg.tries == 0 ? 3000 : (s_cfg.tries == 1 ? 6000 : 10000));
+#else
 		// growing off time: x1, x3, x10 for the 1st, 2nd, 3rd try
 		cfg_wait(CFG_OFF_WAIT, (u32)rc2417_off_ms * (s_cfg.tries == 0 ? 1 : (s_cfg.tries == 1 ? 3 : 10)));
+#endif
 #else
 		cfg_wait(CFG_OFF_WAIT, 300);
 #endif
@@ -579,8 +587,9 @@ static u8 fet_auto_cycle(void) {
 #define LISTEN_BYTES	3
 static u8 s_listen, s_listen_n;
 static u32 s_listen_t0;
+static u8 s_hold;
 u8 rc2417_listen_start(void) {
-	if(s_cal || s_cfg.state != CFG_IDLE || s_run_wait || s_listen || !s_rc2417_powered)
+	if(s_hold || s_cal || s_cfg.state != CFG_IDLE || s_run_wait || s_listen || !s_rc2417_powered)
 		return 0;
 	rc2417_uart_init();
 	rc2417_uart_flush_rx();
@@ -590,9 +599,9 @@ u8 rc2417_listen_start(void) {
 	return 1;
 }
 
-/* Preventive restart (no normal bed cycle for 24 h): power-cycle and full configuration */
+/* Preventive restart (no normal bed cycle for 24 h, or OUT unchanged: high 8 h, low 18 h): power-cycle and full configuration */
 u8 rc2417_fet_restart(void) {
-	if(s_cal || s_cfg.state != CFG_IDLE || s_run_wait || s_listen)
+	if(s_hold || s_cal || s_cfg.state != CFG_IDLE || s_run_wait || s_listen)
 		return 0;
 	s_pc_auto = 0;
 	rc2417_power_cycle();
@@ -891,9 +900,19 @@ u8 rc2417_busy(void) {
 }
 
 #if USE_BED_LOGIC
+/* Unpaired device: the radar gets its boot configuration only after the join, when the mode (BED or
+ * PRESENCE) is known: one configuration instead of two, as each one can leave the radar deaf */
+static u8 s_hold;
+void rc2417_release(void) {
+	if(!s_hold)
+		return;
+	s_hold = 0;
+	cfg_begin(0);
+}
+
 /* Calibration: configuration sent and the radar not yet back to tracking ("RUN") */
 u8 rc2417_cfg_running(void) {
-	return s_cfg.state != CFG_IDLE || s_run_wait || s_probe || s_rec;
+	return s_hold || s_cfg.state != CFG_IDLE || s_run_wait || s_probe || s_rec;
 }
 
 /* Health check: send "AT", any answer within 1 s = alive. Returns 0 if the radar is busy (try later). */
@@ -1070,6 +1089,10 @@ void rc2417_init(void) {
 	gpio_setup_up_down_resistor(RC2417_OUT_PIN, PM_PIN_PULLDOWN_100K);
 	rc2417_uart_deinit();
 	rc2417_power_on_hw();
+#if USE_BED_LOGIC
+	s_hold = zb_isDeviceFactoryNew();
+	if(!s_hold)
+#endif
 	cfg_begin(0);	// configure once: 150 ms, "AT" probe, parameters
 #else
 	// Configure power gate pin (PB5) as output, set HIGH (OFF)

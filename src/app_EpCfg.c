@@ -677,10 +677,13 @@ const zclAttrInfo_t occupancy_attrTbl[] = {
 	{ ZCL_ATTRID_VERIFY_STATE,         ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.verify_state},
 	{ ZCL_ATTRID_RADAR_FAULT,          ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.radar_fault},
 	{ ZCL_ATTRID_RADAR_RECOVER,        ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.radar_recover},
+	{ 0x513D,                          ZCL_DATA_TYPE_UINT8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.dev_mode},	// 0 BED, 1 PRESENCE
 	{ 0x513C,                          ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.state_resends},
+	{ 0x513E,                          ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.link_losses},
 #if RADAR_PWR_FET && !RADAR_STRESS_TEST
 	{ 0x513A,                          ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.radar_pc_count},
 	{ 0x513B,                          ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.radar_daily},
+	{ 0x513F,                          ZCL_DATA_TYPE_UINT16,  ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.radar_stuck},
 #endif
 #if RADAR_STRESS_TEST
 	{ 0x5130,                          ZCL_DATA_TYPE_UINT32,  ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.stress_cycles},
@@ -917,6 +920,44 @@ static u32 bed_fw_stamp(void) {
 		h = (h ^ (u8)*s++) * 16777619u;
 	return h;
 }
+
+/* Defaults of the PRESENCE mode where they differ from the bed ones */
+static void mode_defaults(zcl_occupancy_save_t *s) {
+	if(zcl_occupAttr.dev_mode != BED_MODE_PRESENCE)
+		return;
+	s->zone2_m_thres = PRES_ZONE2_M_THRES;
+	s->zone2_s_thres = PRES_ZONE2_S_THRES;
+	s->bed_leave = PRES_LEAVE_SEC;
+	s->bed_confirm = PRES_CONFIRM;
+	s->verify_min = PRES_VERIFY_MIN;
+}
+
+static void bed_model_set(u8 mode) {
+	static const u8 id_bed[] = ZCL_BASIC_MODEL_ID;
+	static const u8 id_presence[] = PRESENCE_MODEL_ID;
+	if(mode == BED_MODE_PRESENCE)
+		memcpy(g_zcl_basicAttrs.modelId, id_presence, sizeof(id_presence));
+	else
+		memcpy(g_zcl_basicAttrs.modelId, id_bed, sizeof(id_bed));
+}
+
+static void bed_mode_load(void) {
+	u8 mode = BED_MODE_BED;
+	if(nv_flashReadNew(1, NV_MODULE_APP, NV_ITEM_APP_BED_MODE, sizeof(mode), &mode) != NV_SUCC
+		|| mode != BED_MODE_PRESENCE)
+		mode = BED_MODE_BED;
+	zcl_occupAttr.dev_mode = mode;
+	bed_model_set(mode);
+}
+
+void bed_mode_store(u8 mode) {
+	// settings first: after a power loss in between the old mode comes back with its defaults
+	nv_flashSingleItemRemove(NV_MODULE_APP, NV_ITEM_APP_PIR_CFG, sizeof(zcl_occupancy_save_t));
+	nv_flashWriteNew(1, NV_MODULE_APP, NV_ITEM_APP_BED_MODE, sizeof(mode), &mode);
+	zcl_occupAttr.dev_mode = mode;
+	bed_model_set(mode);
+	zcl_occupanceConfig_save(1);	// no saved settings: defaults of the mode
+}
 #endif
 
 void zcl_occupanceConfig_save(int init) {
@@ -963,6 +1004,7 @@ void zcl_occupanceConfig_save(int init) {
 	occupancy_save.verify_th = DEF_VERIFY_TH_AUTO;
 	occupancy_save.verify_hits = DEF_VERIFY_HITS;
 	occupancy_save.fw_stamp = 0;
+	mode_defaults(&occupancy_save);
 #endif
 	if(nv_flashSingleItemSizeGet(NV_MODULE_APP, NV_ITEM_APP_PIR_CFG, &old_len) == NV_SUCC) {
 		if(old_len == sizeof(occupancy_save)
@@ -1032,6 +1074,7 @@ void zcl_occupanceConfig_save(int init) {
 		occupancy_save.verify_min = DEF_VERIFY_MIN;
 		occupancy_save.verify_th = DEF_VERIFY_TH_AUTO;
 		occupancy_save.verify_hits = DEF_VERIFY_HITS;
+		mode_defaults(&occupancy_save);
 #endif
 	}
 	if(init) {
@@ -1361,6 +1404,9 @@ void init_nv_app(void) {
 	zcl_illuminanceConfig_save(1);
 #endif
 #ifdef ZCL_OCCUPANCY_SENSING
+#if USE_BED_LOGIC
+	bed_mode_load();	// before the settings: their defaults depend on it
+#endif
 	zcl_occupanceConfig_save(1);
 #endif
 #ifdef ZCL_ON_OFF
