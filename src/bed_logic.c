@@ -273,20 +273,22 @@ void bed_aps_cnf(u16 cluster, u8 status) {
  * by a power-cycle. A working radar in normal use sees such a cycle every day: no restart, no battery.
  * v0162 (user 2026-12-30: a silently hung radar kept IN_BED): also after radar OUT stayed high for 8 h
  * (v0162: 12 h) without any change, and again every 8 h; every OUT change (also a dropout that IN_BED tolerates) starts
- * the 8 h again, it shows that the radar works. The state is kept: OUT is ignored until RADAR_SETTLE_MS after the configuration, then a
+ * the 8 h again, it shows that the radar works.
+ * v0164 (user 2026-12-30): the same after OUT stayed low for 18 h (hung in OFF_BED). The state is kept: OUT is ignored until RADAR_SETTLE_MS after the configuration, then a
  * sleeper is seen again, or OUT low goes the normal way to OFF_BED (leave time, check, verification). */
 #define FET_TICK_MS			(10 * 60 * 1000)
 #define FET_LISTEN_TICKS	3		// 30 min
 #define FET_INBED_TICKS		6		// 1 h
 #define FET_DAILY_TICKS		144		// 24 h
 #define FET_STUCK_TICKS		49		// 8 h (+ up to 10 min: OUT rises between two ticks)
+#define FET_STUCK_LOW_TICKS	109		// 18 h, OUT low
 static u16 s_fet_now, s_fet_in_start, s_fet_nocycle;
 static u16 s_fet_out_ref;	// last change of radar OUT, or last configuration
 static u8 s_verify;			// (defined below: verification running)
 static s32 fet_timer_cb(void *arg) {
 	s_fet_now++;
 	s_fet_nocycle++;
-	u8 stuck = s_last_out && (u16)(s_fet_now - s_fet_out_ref) >= FET_STUCK_TICKS;
+	u8 stuck = (u16)(s_fet_now - s_fet_out_ref) >= (s_last_out ? FET_STUCK_TICKS : FET_STUCK_LOW_TICKS);
 	/* not during a check or verification (they read OUT), refused during a calibration: next tick then */
 	if((stuck || s_fet_nocycle >= FET_DAILY_TICKS) && zcl_occupAttr.radar_en
 		&& s_meas == MEAS_IDLE && !s_verify && rc2417_fet_restart()) {
